@@ -29,16 +29,18 @@ export function FilterPill({
 }: FilterPillProps) {
   return (
     <button
+      aria-pressed={active}
+      data-slot="filter-pill"
       type="button"
       onClick={onClick}
       className={cn(
-        "inline-flex h-7 items-center gap-1.5 rounded-full px-3 text-xs font-medium transition-all shrink-0 cursor-pointer select-none",
+        "tone-pill tone-focus inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-[var(--tone-radius-pill)] border px-3 text-xs font-medium select-none",
         active
-          ? "bg-primary text-primary-foreground shadow-xs"
+          ? "border-tone-primary bg-tone-primary text-tone-primary-fg"
           : variant === "sub"
-            ? "border border-border/50 bg-muted/30 text-muted-foreground hover:bg-muted hover:text-foreground"
-            : "bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground",
-        highlight && !active && "text-brand-500 font-semibold",
+            ? "border-dashed border-tone-border bg-transparent text-tone-ink-secondary hover:border-tone-border-strong hover:text-tone-ink"
+            : "border-tone-border bg-tone-surface text-tone-ink-secondary hover:border-tone-border-strong hover:text-tone-ink",
+        highlight && !active && "text-tone-accent-ink",
         className,
       )}
     >
@@ -47,8 +49,8 @@ export function FilterPill({
       {count !== undefined && (
         <span
           className={cn(
-            "text-[11px] tabular-nums",
-            active ? "opacity-90" : "opacity-60",
+            "font-sans text-xs tone-tabular",
+            active ? "text-tone-primary-fg" : "text-tone-ink-muted",
           )}
         >
           {count}

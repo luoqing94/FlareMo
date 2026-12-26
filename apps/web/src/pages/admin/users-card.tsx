@@ -92,11 +92,14 @@ export function AdminPanel() {
   // Row-action failures surface as toasts: the create dialog's error slot is
   // only rendered while that dialog is open, so writing row failures there
   // made them invisible.
-  const handleDeleteUser = async (user: AdminUser) => {
+  const handleDeleteUser = async (user: AdminUser): Promise<boolean> => {
     try {
       await deleteUserMutation.mutateAsync(user.id);
+      toast.success(t("admin.userDeleted"));
+      return true;
     } catch (error) {
       toast.error(errorMessage(error, t("admin.userDeleteFailed")));
+      return false;
     }
   };
 
@@ -118,6 +121,7 @@ export function AdminPanel() {
         id: user.id,
         role: user.role === "admin" ? "member" : "admin",
       });
+      toast.success(t("admin.roleUpdated"));
     } catch (error) {
       toast.error(errorMessage(error, t("admin.roleUpdateFailed")));
     }
@@ -131,6 +135,7 @@ export function AdminPanel() {
           readerExpiryBase(user) + days * 86_400_000,
         ).toISOString(),
       });
+      toast.success(t("admin.readerSet"));
     } catch (error) {
       toast.error(errorMessage(error, t("admin.readerSetFailed")));
     }
@@ -139,6 +144,7 @@ export function AdminPanel() {
   const handleRevokeReader = async (user: AdminUser) => {
     try {
       await revokeReaderMutation.mutateAsync(user.id);
+      toast.success(t("admin.readerRevoked"));
     } catch (error) {
       toast.error(errorMessage(error, t("admin.readerRevokeFailed")));
     }
@@ -166,7 +172,7 @@ export function AdminPanel() {
   }, [allUsers, memberSearch]);
 
   return (
-    <div className="flex flex-col gap-5">
+    <div className="tone-stack flex flex-col gap-5">
       <UsersTable
         allUsers={allUsers}
         filteredMembers={filteredMembers}
@@ -192,6 +198,7 @@ export function AdminPanel() {
         createdLink={createdLink}
         createUserMutation={createUserMutation}
         deleteTarget={deleteTarget}
+        deleteUserPending={deleteUserMutation.isPending}
         email={email}
         handleCopyResetLink={handleCopyResetLink}
         handleCreateUser={handleCreateUser}

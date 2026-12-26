@@ -1,4 +1,4 @@
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { recoverOwner } from "@/api";
 import { AuthPageFrame } from "@/components/auth-page-frame";
@@ -6,8 +6,9 @@ import {
   MIN_PASSWORD_LENGTH,
   NewPasswordFields,
 } from "@/components/new-password-fields";
+import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { PasswordInput } from "@/components/ui/password-input";
 import { useI18n } from "@/i18n";
 import { errorMessage } from "@/lib/error";
 
@@ -22,6 +23,10 @@ export function RecoverPage() {
   const [done, setDone] = useState(false);
 
   const handleSubmit = async () => {
+    if (!recoverySecret.trim()) {
+      setFormError(t("recover.failed"));
+      return;
+    }
     if (newPassword.length < MIN_PASSWORD_LENGTH) {
       setFormError(t("auth.passwordLength"));
       return;
@@ -49,9 +54,9 @@ export function RecoverPage() {
   if (done) {
     return (
       <AuthPageFrame title={t("recover.title")}>
-        <p className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-800 dark:text-emerald-200">
+        <Alert role="status" variant="success">
           {t("recover.success")}
-        </p>
+        </Alert>
         <Button
           className="mt-4 w-full"
           variant="brand"
@@ -70,22 +75,22 @@ export function RecoverPage() {
     >
       <form
         className="flex flex-col gap-4"
+        noValidate
         onSubmit={(event) => {
           event.preventDefault();
           void handleSubmit();
         }}
       >
         <label
-          className="flex flex-col gap-1.5 text-sm font-medium"
+          className="tone-field flex flex-col gap-1.5 text-sm font-medium text-tone-ink-secondary"
           htmlFor="recover-secret"
         >
           {t("recover.secret")}
-          <Input
+          <PasswordInput
             autoComplete="off"
             disabled={isSubmitting}
             id="recover-secret"
             required
-            type="password"
             value={recoverySecret}
             onChange={(event) => setRecoverySecret(event.target.value)}
           />
@@ -98,14 +103,18 @@ export function RecoverPage() {
           onConfirmationChange={setConfirmation}
           onNewPasswordChange={setNewPassword}
         />
-        {formError && (
-          <p className="rounded-lg border border-destructive/30 bg-destructive/8 px-3 py-2 text-sm text-destructive">
-            {formError}
-          </p>
-        )}
-        <Button disabled={isSubmitting} type="submit" variant="brand">
-          {isSubmitting ? t("recover.submitting") : t("recover.submit")}
+        {formError && <Alert variant="destructive">{formError}</Alert>}
+        <Button loading={isSubmitting} type="submit" variant="brand">
+          {t("recover.submit")}
         </Button>
+        <p className="text-center text-sm">
+          <Link
+            className="tone-focus rounded-[var(--tone-radius-sm)] text-tone-ink-muted underline-offset-4 hover:text-tone-ink hover:underline"
+            to="/login"
+          >
+            {t("auth.signIn")}
+          </Link>
+        </p>
       </form>
     </AuthPageFrame>
   );

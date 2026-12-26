@@ -4,18 +4,19 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { getPushConfig, subscribeToPush, unsubscribeFromPush } from "@/api";
 import { InfoTip } from "@/components/info-tip";
+import { QueryErrorState } from "@/components/query-error-state";
+import {
+  SettingsRow,
+  SettingsSectionGroup,
+} from "@/components/settings-section";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { useI18n } from "@/i18n";
 import { errorMessage } from "@/lib/error";
-import { SettingsRow, SettingsSectionGroup } from "./apple-settings-ui";
+import { queryKeys } from "@/lib/query-keys";
 
 export function PushPanel() {
   const { t } = useI18n();
-  const configQuery = useQuery({
-    queryKey: ["push-config"],
-    queryFn: getPushConfig,
-    retry: false,
-  });
   const [supported] = useState(
     () =>
       typeof window !== "undefined" &&
@@ -23,6 +24,12 @@ export function PushPanel() {
       "PushManager" in window &&
       "Notification" in window,
   );
+  const configQuery = useQuery({
+    queryKey: queryKeys.pushConfig,
+    queryFn: getPushConfig,
+    enabled: supported,
+    retry: false,
+  });
 
   const invalidate = () => {
     void configQuery.refetch();
@@ -83,32 +90,53 @@ export function PushPanel() {
     onSettled: invalidate,
   });
 
-  if (!supported) return null;
+  if (!supported) {
+    return (
+      <div className="tone-stack flex flex-col gap-5">
+        <SettingsSectionGroup>
+          <SettingsRow
+            icon={BellRingIcon}
+            label={t("push.title")}
+            description={t("push.unsupported")}
+            action={
+              <Switch aria-label={t("push.title")} checked={false} disabled />
+            }
+          />
+        </SettingsSectionGroup>
+      </div>
+    );
+  }
+  if (configQuery.isPending) {
+    return (
+      <div className="tone-stack flex flex-col gap-3 p-4">
+        <Skeleton className="h-12 w-full rounded-[var(--tone-radius-lg)]" />
+      </div>
+    );
+  }
+  if (configQuery.isError) {
+    return (
+      <QueryErrorState
+        isRetrying={configQuery.isFetching}
+        onRetry={() => void configQuery.refetch()}
+      />
+    );
+  }
   const enabled = (configQuery.data?.subscriptions ?? 0) > 0;
   const configured = Boolean(configQuery.data?.public_key);
   const isPending =
     subscribeMutation.isPending || unsubscribeMutation.isPending;
 
   return (
-    <div className="flex flex-col gap-5">
-      <SettingsSectionGroup title={t("push.title")}>
+    <div className="tone-stack flex flex-col gap-5">
+      <SettingsSectionGroup>
         <SettingsRow
           icon={BellRingIcon}
-          label={
-            <div className="flex items-center gap-1.5">
-              <span>{t("push.title")}</span>
-              <InfoTip text={t("push.description")} />
-            </div>
-          }
-          description={
-            !configured
-              ? t("push.notConfigured")
-              : enabled
-                ? t("settings.status.configured")
-                : t("settings.status.notConfigured")
-          }
+          label={t("push.title")}
+          labelSuffix={<InfoTip text={t("push.description")} />}
+          description={!configured ? t("push.notConfigured") : undefined}
           action={
             <Switch
+              aria-label={t("push.title")}
               checked={enabled}
               disabled={!configured || isPending}
               onCheckedChange={(val) => {

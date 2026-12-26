@@ -8,7 +8,6 @@ import type {
 } from "@flaremo/contracts";
 import type {
   AttachmentRow,
-  MemoPayload,
   MemoRevisionRow,
   MemoRow,
   ShareRow,
@@ -35,7 +34,7 @@ export function memoToDto(
     visibility: memo.visibility,
     state: memo.status,
     pinned: memo.pinned,
-    payload: (memo.payload ?? {}) as MemoPayload,
+    payload: memo.payload ?? {},
     create_time: memo.createdAt,
     update_time: memo.updatedAt,
     display_time: memo.createdAt,
@@ -60,6 +59,14 @@ export function attachmentToDto(attachment: AttachmentRow): AttachmentDto {
     update_time: attachment.updatedAt,
     download_url: `/api/v1/${attachment.id}/blob`,
     preview_url: `/api/v1/${attachment.id}/blob?disposition=inline`,
+    // Present only when a preview was generated at upload time. Clients use
+    // its absence to fall back to `preview_url` instead of requesting a
+    // thumbnail the server would 404.
+    ...(attachment.payload?.thumbnail === true
+      ? {
+          thumbnail_url: `/api/v1/${attachment.id}/blob?disposition=inline&thumbnail=true`,
+        }
+      : {}),
   };
 }
 

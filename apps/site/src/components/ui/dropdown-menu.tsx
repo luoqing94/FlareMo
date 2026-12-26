@@ -1,161 +1,221 @@
-import { Menu } from "@base-ui/react/menu";
-import { Check, Circle } from "lucide-react";
-import type * as React from "react";
+import {
+  type ComponentProps,
+  createContext,
+  type KeyboardEvent,
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { cn } from "@/lib/utils";
 
-function DropdownMenu({ ...props }: React.ComponentProps<typeof Menu.Root>) {
-  return <Menu.Root data-slot="dropdown-menu" {...props} />;
+type DropdownContextValue = {
+  open: boolean;
+  setOpen: (next: boolean) => void;
+  closeAndFocusTrigger: () => void;
+  triggerRef: RefObject<HTMLButtonElement | null>;
+  menuRef: RefObject<HTMLDivElement | null>;
+  menuId: string;
+};
+
+const DropdownContext = createContext<DropdownContextValue | null>(null);
+
+function useDropdownContext() {
+  const ctx = useContext(DropdownContext);
+  if (!ctx) {
+    throw new Error("DropdownMenu subcomponents must live inside DropdownMenu");
+  }
+  return ctx;
 }
 
-function DropdownMenuPortal({
-  ...props
-}: React.ComponentProps<typeof Menu.Portal>) {
-  return <Menu.Portal data-slot="dropdown-menu-portal" {...props} />;
-}
+function DropdownMenu({ children }: { children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const menuId = useId();
 
-function DropdownMenuTrigger({
-  ...props
-}: React.ComponentProps<typeof Menu.Trigger>) {
-  return <Menu.Trigger data-slot="dropdown-menu-trigger" {...props} />;
-}
+  const closeAndFocusTrigger = useCallback(() => {
+    setOpen(false);
+    triggerRef.current?.focus();
+  }, []);
 
-function DropdownMenuContent({
-  className,
-  sideOffset = 6,
-  align = "end",
-  ...props
-}: React.ComponentProps<typeof Menu.Popup> & {
-  sideOffset?: number;
-  align?: "start" | "center" | "end";
-}) {
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (!rootRef.current?.contains(event.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closeAndFocusTrigger();
+      }
+    };
+    const onFocusIn = (event: FocusEvent) => {
+      if (!rootRef.current?.contains(event.target as Node)) {
+        setOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    document.addEventListener("focusin", onFocusIn);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("focusin", onFocusIn);
+    };
+  }, [open, closeAndFocusTrigger]);
+
+  const value = useMemo(
+    () => ({
+      open,
+      setOpen,
+      closeAndFocusTrigger,
+      triggerRef,
+      menuRef,
+      menuId,
+    }),
+    [open, closeAndFocusTrigger, menuId],
+  );
+
   return (
-    <Menu.Portal>
-      <Menu.Positioner
-        sideOffset={sideOffset}
-        align={align}
-        className="outline-none z-50"
-      >
-        <Menu.Popup
-          data-slot="dropdown-menu-content"
-          className={cn(
-            "min-w-36 overflow-hidden rounded-xl border border-line/80 bg-surface/95 p-1 text-ink shadow-pop-xl backdrop-blur-md outline-none origin-[var(--transform-origin)]",
-            "data-open:animate-in data-closed:animate-out data-closed:fade-out-0 data-open:fade-in-0 data-closed:zoom-out-95 data-open:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=top]:slide-in-from-bottom-2",
-            className,
-          )}
-          {...props}
-        />
-      </Menu.Positioner>
-    </Menu.Portal>
+    <DropdownContext.Provider value={value}>
+      <div className="relative inline-flex h-full items-center" ref={rootRef}>
+        {children}
+      </div>
+    </DropdownContext.Provider>
   );
 }
 
-function DropdownMenuGroup({
-  ...props
-}: React.ComponentProps<typeof Menu.Group>) {
-  return <Menu.Group data-slot="dropdown-menu-group" {...props} />;
-}
-
-function DropdownMenuItem({
+function DropdownMenuTrigger({
   className,
-  inset,
+  onClick,
+  onKeyDown,
   ...props
-}: React.ComponentProps<typeof Menu.Item> & {
-  inset?: boolean;
-}) {
+}: ComponentProps<"button">) {
+  const { open, setOpen, triggerRef, menuRef, menuId } = useDropdownContext();
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
+    onKeyDown?.(event);
+    if (event.defaultPrevented) return;
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      setOpen(true);
+      requestAnimationFrame(() => {
+        const items = menuRef.current?.querySelectorAll<HTMLElement>(
+          '[role="menuitem"]:not([disabled])',
+        );
+        if (!items?.length) return;
+        const target =
+          event.key === "ArrowUp" ? items[items.length - 1] : items[0];
+        target?.focus();
+      });
+    }
+  };
+
   return (
-    <Menu.Item
-      data-slot="dropdown-menu-item"
-      className={cn(
-        "relative flex cursor-pointer select-none items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-medium text-ink outline-none transition-colors hover:bg-wash focus:bg-wash focus:text-ink data-disabled:pointer-events-none data-disabled:opacity-50",
-        inset && "pl-8",
-        className,
-      )}
+    <button
+      aria-controls={open ? menuId : undefined}
+      aria-expanded={open}
+      aria-haspopup="menu"
+      className={className}
+      data-slot="dropdown-menu-trigger"
+      ref={triggerRef}
+      type="button"
+      onClick={(event) => {
+        onClick?.(event);
+        if (!event.defaultPrevented) {
+          setOpen(!open);
+        }
+      }}
+      onKeyDown={handleKeyDown}
       {...props}
     />
   );
 }
 
-function DropdownMenuCheckboxItem({
+function DropdownMenuContent({
   className,
-  children,
-  checked,
-  ...props
-}: React.ComponentProps<typeof Menu.CheckboxItem>) {
-  return (
-    <Menu.CheckboxItem
-      data-slot="dropdown-menu-checkbox-item"
-      className={cn(
-        "relative flex cursor-pointer select-none items-center rounded-lg py-1.5 pl-8 pr-2.5 text-xs font-medium text-ink outline-none transition-colors hover:bg-wash focus:bg-wash data-disabled:pointer-events-none data-disabled:opacity-50",
-        className,
-      )}
-      checked={checked}
-      {...props}
-    >
-      <span className="absolute left-2.5 flex size-3.5 items-center justify-center">
-        <Menu.CheckboxItemIndicator keepMounted>
-          <Check className="size-3.5 text-signal" />
-        </Menu.CheckboxItemIndicator>
-      </span>
-      {children}
-    </Menu.CheckboxItem>
-  );
-}
-
-function DropdownMenuRadioItem({
-  className,
+  align = "end",
   children,
   ...props
-}: React.ComponentProps<typeof Menu.RadioItem>) {
-  return (
-    <Menu.RadioItem
-      data-slot="dropdown-menu-radio-item"
-      className={cn(
-        "relative flex cursor-pointer select-none items-center rounded-lg py-1.5 pl-8 pr-2.5 text-xs font-medium text-ink outline-none transition-colors hover:bg-wash focus:bg-wash data-disabled:pointer-events-none data-disabled:opacity-50",
-        className,
-      )}
-      {...props}
-    >
-      <span className="absolute left-2.5 flex size-3.5 items-center justify-center">
-        <Menu.RadioItemIndicator keepMounted>
-          <Circle className="size-2 fill-current text-signal" />
-        </Menu.RadioItemIndicator>
-      </span>
-      {children}
-    </Menu.RadioItem>
-  );
-}
-
-function DropdownMenuLabel({
-  className,
-  inset,
-  ...props
-}: React.ComponentProps<typeof Menu.GroupLabel> & {
-  inset?: boolean;
+}: ComponentProps<"div"> & {
+  align?: "start" | "end" | "center";
 }) {
-  // Base UI 要求 GroupLabel 必须位于 Group 内（Radix 允许裸用），wrapper 内补齐
+  const { open, menuRef, menuId } = useDropdownContext();
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const items = Array.from(
+      menuRef.current?.querySelectorAll<HTMLElement>(
+        '[role="menuitem"]:not([disabled])',
+      ) ?? [],
+    );
+    if (items.length === 0) return;
+    const currentIndex = items.indexOf(document.activeElement as HTMLElement);
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      items[(currentIndex + 1) % items.length]?.focus();
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      items[(currentIndex - 1 + items.length) % items.length]?.focus();
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      items[0]?.focus();
+    } else if (event.key === "End") {
+      event.preventDefault();
+      items[items.length - 1]?.focus();
+    }
+  };
+
+  if (!open) return null;
+
   return (
-    <Menu.Group data-slot="dropdown-menu-label-group">
-      <Menu.GroupLabel
-        data-slot="dropdown-menu-label"
-        className={cn(
-          "px-2.5 py-1 text-xs font-semibold text-fog",
-          inset && "pl-8",
-          className,
-        )}
-        {...props}
-      />
-    </Menu.Group>
+    <div
+      className={cn(
+        "tone-glass-floating absolute top-[calc(100%+6px)] z-[var(--tone-z-popover)] min-w-36 overflow-hidden rounded-[var(--tone-radius-lg)] p-1 text-tone-ink outline-none",
+        align === "end" && "end-0",
+        align === "start" && "start-0",
+        align === "center" && "start-1/2 -translate-x-1/2",
+        className,
+      )}
+      data-slot="dropdown-menu-content"
+      id={menuId}
+      ref={menuRef}
+      role="menu"
+      onKeyDown={handleKeyDown}
+      {...props}
+    >
+      {children}
+    </div>
   );
 }
 
-function DropdownMenuSeparator({
+function DropdownMenuItem({
   className,
+  onClick,
   ...props
-}: React.ComponentProps<typeof Menu.Separator>) {
+}: ComponentProps<"button">) {
+  const { closeAndFocusTrigger } = useDropdownContext();
   return (
-    <Menu.Separator
-      data-slot="dropdown-menu-separator"
-      className={cn("-mx-1 my-1 h-px bg-line/60", className)}
+    <button
+      className={cn(
+        "tone-menu-item tone-focus relative flex w-full cursor-pointer items-center gap-2 rounded-[var(--tone-radius-sm)] px-2 py-1.5 text-start text-[length:var(--tone-text-sm)] text-tone-ink outline-none select-none hover:bg-tone-hover focus-visible:bg-tone-hover disabled:pointer-events-none disabled:opacity-50",
+        className,
+      )}
+      data-slot="dropdown-menu-item"
+      role="menuitem"
+      type="button"
+      onClick={(event) => {
+        onClick?.(event);
+        closeAndFocusTrigger();
+      }}
       {...props}
     />
   );
@@ -163,13 +223,7 @@ function DropdownMenuSeparator({
 
 export {
   DropdownMenu,
-  DropdownMenuCheckboxItem,
   DropdownMenuContent,
-  DropdownMenuGroup,
   DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuPortal,
-  DropdownMenuRadioItem,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 };

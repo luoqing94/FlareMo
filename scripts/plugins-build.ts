@@ -62,7 +62,7 @@ async function listFolders(dir: string): Promise<string[]> {
     return entries
       .filter((entry) => entry.isDirectory())
       .map((entry) => entry.name)
-      .sort();
+      .toSorted();
   } catch {
     return [];
   }
@@ -75,7 +75,9 @@ async function collectFiles(
   const files: Record<string, Uint8Array> = {};
   const walk = async (absolute: string, relative: string) => {
     const entries = await readdir(absolute, { withFileTypes: true });
-    for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+    for (const entry of entries.toSorted((a, b) =>
+      a.name.localeCompare(b.name),
+    )) {
       const childAbsolute = path.join(absolute, entry.name);
       const childRelative = `${relative}/${entry.name}`;
       if (entry.isDirectory()) {
@@ -108,9 +110,7 @@ async function buildTier(
       JSON.parse(new TextDecoder().decode(manifestBytes)),
     );
     if (!manifest) {
-      throw new Error(
-        `plugins/${tier}/${folder}: ${problems.join("; ")}`,
-      );
+      throw new Error(`plugins/${tier}/${folder}: ${problems.join("; ")}`);
     }
     if (manifest.id !== folder) {
       throw new Error(
@@ -134,7 +134,10 @@ async function buildTier(
     if (errors.length > 0) {
       throw new Error(
         `plugins/${tier}/${folder} failed validation:\n${errors
-          .map((issue) => `  - ${issue.where ? `${issue.where}: ` : ""}${issue.message}`)
+          .map(
+            (issue) =>
+              `  - ${issue.where ? `${issue.where}: ` : ""}${issue.message}`,
+          )
           .join("\n")}`,
       );
     }
@@ -176,6 +179,7 @@ async function buildTier(
       cardPreviews[card.id] = `${manifest.id}/${card.id}.png`;
     }
 
+    const artifactSha256 = sha256(zipped);
     output.push({
       id: manifest.id,
       version: manifest.version,
@@ -192,28 +196,28 @@ async function buildTier(
         : {}),
       preview,
       contributes: {
-        shareCardTemplates: (
-          manifest.contributes.shareCardTemplates ?? []
-        ).map((card) => ({
-          id: card.id,
-          kind: card.kind,
-          name: card.name,
-          ...(card.description ? { description: card.description } : {}),
-          ...(card.size ? { size: card.size } : {}),
-          ...(card.options ? { options: card.options } : {}),
-          ...(cardPreviews[card.id]
-            ? { preview: cardPreviews[card.id] }
-            : {}),
-        })),
+        shareCardTemplates: (manifest.contributes.shareCardTemplates ?? []).map(
+          (card) => ({
+            id: card.id,
+            kind: card.kind,
+            name: card.name,
+            ...(card.description ? { description: card.description } : {}),
+            ...(card.size ? { size: card.size } : {}),
+            ...(card.options ? { options: card.options } : {}),
+            ...(cardPreviews[card.id]
+              ? { preview: cardPreviews[card.id] }
+              : {}),
+          }),
+        ),
       },
       artifact: {
         url: `${manifest.id}/${artifactName}`,
-        sha256: sha256(zipped),
+        sha256: artifactSha256,
         size: zipped.byteLength,
       },
     });
     console.log(
-      `[plugins] ${tier}/${manifest.id}@${manifest.version} → ${artifactName} (${zipped.byteLength}B, sha256 ${sha256(zipped).slice(0, 12)}…)`,
+      `[plugins] ${tier}/${manifest.id}@${manifest.version} → ${artifactName} (${zipped.byteLength}B, sha256 ${artifactSha256.slice(0, 12)}…)`,
     );
   }
 }

@@ -2,6 +2,8 @@ import type { CalendarView, HourlyActivityResponse } from "@flaremo/contracts";
 import type { FlareMoDb, UserRow } from "@flaremo/db";
 import { memos, tasks } from "@flaremo/db";
 import { and, asc, eq, gte, inArray, isNull, lt, sql } from "drizzle-orm";
+import { notComment } from "./memo-comment-filter";
+import { readHourlyCountsInRange } from "./memo-hourly-counts";
 import { nextDayKey, taskToDto } from "./tasks";
 
 // The calendar is a presentation of data that already has a home: notes keep
@@ -32,56 +34,39 @@ export async function getCalendarView(
     new Date(`${to}T00:00:00Z`).getTime() + 24 * 60 * 60 * 1000 + boundShift,
   );
 
-  const [noteRows, noteTaskRows, taskRows] = await Promise.all([
+  // Single pass over the date-bounded memo range computes both daily note
+  // counts and incomplete-task note counts together, halving D1 rows_read.
+  // `has_incomplete_tasks` is stamped on write; legacy rows without it fall
+  // back to the inline checkbox check in the same conditional sum.
+  const localDayExpr = sql<string>`substr(datetime(${memos.createdAt}, ${`${offsetMinutes} minutes`}), 1, 10)`;
+  const [memoDayRows, taskRows] = await db.batch([
     db
       .select({
-        date: sql<string>`substr(datetime(${memos.createdAt}, ${`${offsetMinutes} minutes`}), 1, 10)`,
-        count: sql<number>`count(*)`.mapWith(Number),
-      })
-      .from(memos)
-      .where(
-        and(
-          eq(memos.userId, user.id),
-          inArray(memos.status, ["normal", "archived"]),
-          gte(memos.createdAt, startUtc.toISOString()),
-          lt(memos.createdAt, endUtc.toISOString()),
-        ),
-      )
-      .groupBy(
-        sql`substr(datetime(${memos.createdAt}, ${`${offsetMinutes} minutes`}), 1, 10)`,
-      ),
-    // `has_incomplete_tasks` is stamped by the memo write path whenever the
-    // Markdown task list has unchecked items. Rows written before stamping
-    // existed fall back to a content scan in the same predicate, so legacy
-    // memos show up without rewriting them.
-    db
-      .select({
-        date: sql<string>`substr(datetime(${memos.createdAt}, ${`${offsetMinutes} minutes`}), 1, 10)`,
-        count: sql<number>`count(*)`.mapWith(Number),
-      })
-      .from(memos)
-      .where(
-        and(
-          eq(memos.userId, user.id),
-          inArray(memos.status, ["normal", "archived"]),
-          gte(memos.createdAt, startUtc.toISOString()),
-          lt(memos.createdAt, endUtc.toISOString()),
-          sql`(
-            json_extract(${memos.payload}, '$.property.has_incomplete_tasks') = 1
-            OR (
-              json_extract(${memos.payload}, '$.property.has_incomplete_tasks') IS NULL
-              AND (
-                ${memos.content} LIKE '%- [ ]%'
-                OR ${memos.content} LIKE '%* [ ]%'
-                OR ${memos.content} LIKE '%+ [ ]%'
-              )
+        date: localDayExpr,
+        notes: sql<number>`count(*)`.mapWith(Number),
+        noteTasks: sql<number>`sum(case when (
+          json_extract(${memos.payload}, '$.property.has_incomplete_tasks') = 1
+          OR (
+            json_extract(${memos.payload}, '$.property.has_incomplete_tasks') IS NULL
+            AND (
+              ${memos.content} LIKE '%- [ ]%'
+              OR ${memos.content} LIKE '%* [ ]%'
+              OR ${memos.content} LIKE '%+ [ ]%'
             )
-          )`,
+          )
+        ) then 1 else 0 end)`.mapWith(Number),
+      })
+      .from(memos)
+      .where(
+        and(
+          eq(memos.userId, user.id),
+          inArray(memos.status, ["normal", "archived"]),
+          gte(memos.createdAt, startUtc.toISOString()),
+          lt(memos.createdAt, endUtc.toISOString()),
+          notComment(),
         ),
       )
-      .groupBy(
-        sql`substr(datetime(${memos.createdAt}, ${`${offsetMinutes} minutes`}), 1, 10)`,
-      ),
+      .groupBy(localDayExpr),
     db
       .select()
       .from(tasks)
@@ -98,6 +83,14 @@ export async function getCalendarView(
       )
       .orderBy(asc(tasks.dueAt), asc(tasks.sortOrder), asc(tasks.id)),
   ]);
+
+  const noteRows = memoDayRows.map((row) => ({
+    date: row.date,
+    count: row.notes,
+  }));
+  const noteTaskRows = memoDayRows
+    .filter((row) => row.noteTasks > 0)
+    .map((row) => ({ date: row.date, count: row.noteTasks }));
 
   return {
     notes: noteRows,
@@ -137,30 +130,24 @@ export async function getHourlyActivity(
       boundShift,
   );
 
-  const rows = await db
-    .select({
-      date: sql<string>`substr(datetime(${memos.createdAt}, ${`${offsetMinutes} minutes`}), 1, 10)`,
-      hour: sql<number>`CAST(substr(datetime(${memos.createdAt}, ${`${offsetMinutes} minutes`}), 12, 2) AS INTEGER)`.mapWith(
-        Number,
-      ),
-      count: sql<number>`count(*)`.mapWith(Number),
-    })
-    .from(memos)
-    .where(
-      and(
-        eq(memos.userId, user.id),
-        inArray(memos.status, ["normal", "archived"]),
-        gte(memos.createdAt, startUtc.toISOString()),
-        lt(memos.createdAt, endUtc.toISOString()),
-      ),
-    )
-    .groupBy(
-      sql`substr(datetime(${memos.createdAt}, ${`${offsetMinutes} minutes`}), 1, 13)`,
-    );
-
+  // Counts come from the maintained hourly counter, which is bucketed by UTC
+  // hour and kept off the memo table. A local hour spans at most two UTC
+  // hours, so each bucket is split by the minute the local day boundary falls
+  // at; the heatmap only needs the hour, and the same rule attributes a
+  // half-hour zone's boundary bucket to the local hour containing its end.
+  const rows = await readHourlyCountsInRange(
+    db,
+    user.id,
+    startUtc.toISOString().slice(0, 13),
+    new Date(endUtc.getTime() - 1).toISOString().slice(0, 13),
+  );
   const byDateHour = new Map<string, number>();
-  for (const r of rows) {
-    byDateHour.set(`${r.date}_${r.hour}`, r.count);
+  for (const row of rows) {
+    const local = new Date(
+      Date.parse(`${row.utcHour}:00:00.000Z`) + offsetMinutes * 60_000,
+    );
+    const key = `${local.toISOString().slice(0, 10)}_${local.getUTCHours()}`;
+    byDateHour.set(key, (byDateHour.get(key) ?? 0) + row.normal + row.archived);
   }
 
   const result: Array<{ date: string; hour: number; count: number }> = [];

@@ -7,7 +7,7 @@ function Empty({ className, ...props }: React.ComponentProps<"div">) {
     <div
       data-slot="empty"
       className={cn(
-        "flex w-full min-w-0 flex-1 flex-col items-center justify-center gap-4 rounded-xl border-dashed p-6 text-center text-balance",
+        "tone-empty-state flex w-full min-w-0 flex-1 flex-col items-center justify-center gap-4 rounded-[var(--tone-radius-lg)] border-dashed border-tone-border p-6 text-center text-balance",
         className
       )}
       {...props}
@@ -31,7 +31,9 @@ const emptyMediaVariants = cva(
     variants: {
       variant: {
         default: "bg-transparent",
-        icon: "flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-foreground [&_svg:not([class*='size-'])]:size-4",
+        /* A small raised sheet (the same paper chip as the active nav row),
+           icon in muted ink. Error states override with a destructive tint. */
+        icon: "flex size-10 shrink-0 items-center justify-center rounded-[var(--tone-radius-lg)] bg-tone-subtle text-tone-ink-muted [&_svg:not([class*='size-'])]:size-[18px] [&_svg]:size-[18px]!",
       },
     },
     defaultVariants: {
@@ -60,7 +62,7 @@ function EmptyTitle({ className, ...props }: React.ComponentProps<"div">) {
     <div
       data-slot="empty-title"
       className={cn(
-        "font-heading text-sm font-medium tracking-tight",
+        "font-heading text-[15px] font-semibold tracking-tight text-tone-ink",
         className
       )}
       {...props}
@@ -73,7 +75,7 @@ function EmptyDescription({ className, ...props }: React.ComponentProps<"p">) {
     <div
       data-slot="empty-description"
       className={cn(
-        "text-sm/relaxed text-muted-foreground [&>a]:underline [&>a]:underline-offset-4 [&>a:hover]:text-primary",
+        "text-sm/relaxed text-tone-ink-muted [&>a]:underline [&>a]:underline-offset-4 [&>a:hover]:text-tone-accent-ink",
         className
       )}
       {...props}

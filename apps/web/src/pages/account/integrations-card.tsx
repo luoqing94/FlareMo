@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Loader2Icon, MailIcon, ShieldCheckIcon } from "lucide-react";
+import { CheckIcon, CopyIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import {
@@ -13,6 +13,12 @@ import {
   saveOauthSettings,
   testEmailSettings,
 } from "@/api";
+import { useClipboard } from "@/hooks/use-clipboard";
+import { QueryErrorState } from "@/components/query-error-state";
+import {
+  SettingsRow,
+  SettingsSectionGroup,
+} from "@/components/settings-section";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -38,7 +44,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { useI18n } from "@/i18n";
 import { errorMessage } from "@/lib/error";
-import { SettingsRow, SettingsSectionGroup } from "./apple-settings-ui";
+import { queryKeys } from "@/lib/query-keys";
 
 export function EmailSettingsCard() {
   const { t } = useI18n();
@@ -54,7 +60,7 @@ export function EmailSettingsCard() {
   const [dialogOpen, setDialogOpen] = useState(false);
 
   const settingsQuery = useQuery({
-    queryKey: ["email-settings"],
+    queryKey: queryKeys.emailSettings,
     queryFn: getEmailSettings,
   });
 
@@ -73,13 +79,14 @@ export function EmailSettingsCard() {
     action: "save" | "test" | "delete" | "toggle",
     task: () => Promise<unknown>,
     successKey: Parameters<ReturnType<typeof useI18n>["t"]>[0],
+    onErrorRollback?: () => void,
   ) {
     setBusy(true);
     setPendingAction(action);
     try {
       await task();
       const value = await cache.fetchQuery({
-        queryKey: ["email-settings"],
+        queryKey: queryKeys.emailSettings,
         queryFn: getEmailSettings,
         staleTime: 0,
       });
@@ -88,7 +95,9 @@ export function EmailSettingsCard() {
       setFields({ apiKey: "", from: "", fromName: "" });
       toast.success(t(successKey));
       if (action === "save") setDialogOpen(false);
+      if (action === "delete") setConfirmDelete(false);
     } catch (error) {
+      onErrorRollback?.();
       toast.error(errorMessage(error, t("admin.integrations.emailError")));
     } finally {
       setBusy(false);
@@ -97,6 +106,7 @@ export function EmailSettingsCard() {
   }
 
   const handleToggle = (nextEnabled: boolean) => {
+    const previousEnabled = enabled;
     setEnabled(nextEnabled);
     if (!config) return;
     void run(
@@ -112,22 +122,32 @@ export function EmailSettingsCard() {
           },
         }),
       "admin.integrations.saved",
+      () => setEnabled(previousEnabled),
     );
   };
 
   if (!config && settingsQuery.isPending) {
     return (
-      <div className="flex flex-col gap-3 p-4">
-        <Skeleton className="h-12 w-full rounded-xl" />
-        <Skeleton className="h-28 w-full rounded-xl" />
+      <div className="tone-stack flex flex-col gap-3 p-4">
+        <Skeleton className="h-12 w-full rounded-[var(--tone-radius-lg)]" />
+        <Skeleton className="h-28 w-full rounded-[var(--tone-radius-lg)]" />
       </div>
     );
   }
 
+  // A failed load must not fall through to a form seeded with defaults.
+  if (!config && settingsQuery.isError) {
+    return (
+      <QueryErrorState
+        isRetrying={settingsQuery.isFetching}
+        onRetry={() => void settingsQuery.refetch()}
+      />
+    );
+  }
+
   return (
-    <div className="flex flex-col gap-5">
+    <div className="tone-stack flex flex-col gap-5">
       <SettingsSectionGroup
-        title={t("admin.integrations.emailTitle")}
         footer={
           envManaged
             ? t("admin.integrations.emailEnvManaged")
@@ -137,7 +157,6 @@ export function EmailSettingsCard() {
         }
       >
         <SettingsRow
-          icon={MailIcon}
           label={t("admin.integrations.emailTitle")}
           description={
             config?.configured
@@ -148,6 +167,7 @@ export function EmailSettingsCard() {
           }
           action={
             <Switch
+              aria-label={t("admin.integrations.emailTitle")}
               checked={enabled}
               disabled={emailEditingDisabled}
               onCheckedChange={handleToggle}
@@ -170,16 +190,15 @@ export function EmailSettingsCard() {
             }
           />
         )}
-      </SettingsSectionGroup>
-
-      <SettingsSectionGroup title={t("common.actions")}>
         <SettingsRow
           label={t("admin.integrations.testEmail")}
           action={
             <Button
-              size="sm"
-              variant="outline"
               disabled={busy || !config?.configured}
+              loading={pendingAction === "test"}
+              size="sm"
+              type="button"
+              variant="outline"
               onClick={() =>
                 void run(
                   "test",
@@ -188,27 +207,30 @@ export function EmailSettingsCard() {
                 )
               }
             >
-              {pendingAction === "test" && (
-                <Loader2Icon
-                  className="animate-spin"
-                  data-icon="inline-start"
-                />
-              )}
-              {t("admin.integrations.testEmail")}
+              {t("voiceSettings.testAction")}
             </Button>
           }
         />
-        {config?.revision && !envManaged && (
+      </SettingsSectionGroup>
+
+      {config?.revision && !envManaged && (
+        <SettingsSectionGroup>
           <SettingsRow
             destructive
             label={t("admin.integrations.delete")}
             onClick={() => setConfirmDelete(true)}
           />
-        )}
-      </SettingsSectionGroup>
+        </SettingsSectionGroup>
+      )}
 
       {/* Progressive Disclosure: Email Dialog */}
-      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+      <Dialog
+        open={dialogOpen}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) setFields({ apiKey: "", from: "", fromName: "" });
+          setDialogOpen(nextOpen);
+        }}
+      >
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>{t("admin.integrations.emailConfigure")}</DialogTitle>
@@ -218,7 +240,7 @@ export function EmailSettingsCard() {
           </DialogHeader>
 
           <form
-            className="flex flex-col gap-4"
+            className="tone-stack flex flex-col gap-4"
             onSubmit={(event) => {
               event.preventDefault();
               if (!config) return;
@@ -239,7 +261,7 @@ export function EmailSettingsCard() {
             }}
           >
             <label
-              className="flex flex-col gap-1.5 text-sm font-medium"
+              className="tone-field flex flex-col gap-1.5 text-sm font-medium text-tone-ink-secondary"
               htmlFor="email-from"
             >
               {t("admin.integrations.emailFrom")}
@@ -247,7 +269,7 @@ export function EmailSettingsCard() {
                 autoComplete="off"
                 disabled={emailEditingDisabled}
                 id="email-from"
-                placeholder={config?.previews?.from ?? "noreply@example.com"}
+                placeholder={config?.previews?.from ?? "noreply@your-domain"}
                 value={fields.from}
                 onChange={(event) =>
                   setFields({ ...fields, from: event.target.value })
@@ -256,7 +278,7 @@ export function EmailSettingsCard() {
             </label>
 
             <label
-              className="flex flex-col gap-1.5 text-sm font-medium"
+              className="tone-field flex flex-col gap-1.5 text-sm font-medium text-tone-ink-secondary"
               htmlFor="email-from-name"
             >
               {t("admin.integrations.emailFromName")}
@@ -273,7 +295,7 @@ export function EmailSettingsCard() {
             </label>
 
             <label
-              className="flex flex-col gap-1.5 text-sm font-medium"
+              className="tone-field flex flex-col gap-1.5 text-sm font-medium text-tone-ink-secondary"
               htmlFor="email-api-key"
             >
               {t("admin.integrations.emailApiKey")}
@@ -297,13 +319,11 @@ export function EmailSettingsCard() {
               >
                 {t("common.cancel")}
               </Button>
-              <Button disabled={emailEditingDisabled} type="submit">
-                {pendingAction === "save" && (
-                  <Loader2Icon
-                    className="animate-spin"
-                    data-icon="inline-start"
-                  />
-                )}
+              <Button
+                disabled={emailEditingDisabled}
+                loading={pendingAction === "save"}
+                type="submit"
+              >
                 {t("common.save")}
               </Button>
             </DialogFooter>
@@ -311,7 +331,13 @@ export function EmailSettingsCard() {
         </DialogContent>
       </Dialog>
 
-      <AlertDialog onOpenChange={setConfirmDelete} open={confirmDelete}>
+      <AlertDialog
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen && pendingAction === "delete") return;
+          setConfirmDelete(nextOpen);
+        }}
+        open={confirmDelete}
+      >
         <AlertDialogContent size="sm">
           <AlertDialogHeader>
             <AlertDialogTitle>
@@ -322,12 +348,14 @@ export function EmailSettingsCard() {
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel variant="ghost">
+            <AlertDialogCancel disabled={pendingAction === "delete"}>
               {t("common.cancel")}
             </AlertDialogCancel>
             <AlertDialogAction
+              disabled={pendingAction === "delete"}
               variant="destructive"
-              onClick={() => {
+              onClick={(event) => {
+                event.preventDefault();
                 if (config)
                   void run(
                     "delete",
@@ -362,9 +390,13 @@ export function OauthSettingsCard() {
   const [activeDialog, setActiveDialog] = useState<OauthProviderKey | null>(
     null,
   );
+  const { copied: copiedCallback, copy: copyCallback } = useClipboard({
+    successMessage: null,
+    errorMessage: t("auth.copyFailed"),
+  });
 
   const settingsQuery = useQuery({
-    queryKey: ["oauth-settings"],
+    queryKey: queryKeys.oauthSettings,
     queryFn: getOauthSettings,
   });
 
@@ -383,7 +415,7 @@ export function OauthSettingsCard() {
     try {
       await task();
       const value = await cache.fetchQuery({
-        queryKey: ["oauth-settings"],
+        queryKey: queryKeys.oauthSettings,
         queryFn: getOauthSettings,
         staleTime: 0,
       });
@@ -396,6 +428,7 @@ export function OauthSettingsCard() {
       });
       toast.success(t(successKey));
       setActiveDialog(null);
+      setConfirmDelete(false);
     } catch (error) {
       toast.error(errorMessage(error, t("admin.integrations.oauthError")));
     } finally {
@@ -435,9 +468,26 @@ export function OauthSettingsCard() {
 
   const isGoogleActive = Boolean(config?.previews?.google?.active);
   const isGithubActive = Boolean(config?.previews?.github?.active);
+  if (!config && settingsQuery.isPending) {
+    return (
+      <div className="tone-stack flex flex-col gap-3 p-4">
+        <Skeleton className="h-12 w-full rounded-[var(--tone-radius-lg)]" />
+        <Skeleton className="h-28 w-full rounded-[var(--tone-radius-lg)]" />
+      </div>
+    );
+  }
+  // A failed load must not fall through to rows reading "not configured".
+  if (!config && settingsQuery.isError) {
+    return (
+      <QueryErrorState
+        isRetrying={settingsQuery.isFetching}
+        onRetry={() => void settingsQuery.refetch()}
+      />
+    );
+  }
 
   return (
-    <div className="flex flex-col gap-5">
+    <div className="tone-stack flex flex-col gap-5">
       <SettingsSectionGroup
         title={t("admin.integrations.oauthTitle")}
         footer={
@@ -447,13 +497,7 @@ export function OauthSettingsCard() {
         }
       >
         <SettingsRow
-          icon={ShieldCheckIcon}
           label="Google"
-          description={
-            isGoogleActive
-              ? t("admin.integrations.providerActive")
-              : t("settings.status.notConfigured")
-          }
           value={
             isGoogleActive
               ? t("settings.status.configured")
@@ -465,13 +509,7 @@ export function OauthSettingsCard() {
           }
         />
         <SettingsRow
-          icon={ShieldCheckIcon}
           label="GitHub"
-          description={
-            isGithubActive
-              ? t("admin.integrations.providerActive")
-              : t("settings.status.notConfigured")
-          }
           value={
             isGithubActive
               ? t("settings.status.configured")
@@ -485,7 +523,7 @@ export function OauthSettingsCard() {
       </SettingsSectionGroup>
 
       {config?.revision && !envManaged && (
-        <SettingsSectionGroup title={t("common.actions")}>
+        <SettingsSectionGroup>
           <SettingsRow
             destructive
             label={t("admin.integrations.delete")}
@@ -498,7 +536,15 @@ export function OauthSettingsCard() {
       <Dialog
         open={activeDialog !== null}
         onOpenChange={(open) => {
-          if (!open) setActiveDialog(null);
+          if (!open) {
+            setFields({
+              googleClientId: "",
+              googleClientSecret: "",
+              githubClientId: "",
+              githubClientSecret: "",
+            });
+            setActiveDialog(null);
+          }
         }}
       >
         <DialogContent className="sm:max-w-md">
@@ -508,19 +554,41 @@ export function OauthSettingsCard() {
                 ? t("admin.integrations.googleConfigure")
                 : t("admin.integrations.githubConfigure")}
             </DialogTitle>
-            <DialogDescription>
-              {t("admin.integrations.oauthCallbackPrefix")}{" "}
-              <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground">
+            <DialogDescription className="flex flex-wrap items-center gap-1.5">
+              <span>{t("admin.integrations.oauthCallbackPrefix")}</span>
+              <code className="tone-code-literal select-all rounded-[var(--tone-radius-sm)] bg-tone-subtle px-1.5 py-0.5 font-mono text-xs text-tone-ink">
                 {typeof window !== "undefined"
                   ? window.location.origin
                   : "https://your-instance"}
                 /api/auth/callback/{activeDialog}
               </code>
+              <Button
+                aria-label={t("auth.copyToken")}
+                className="size-6 shrink-0 text-tone-ink-muted hover:text-tone-ink [@media(pointer:coarse)]:after:absolute [@media(pointer:coarse)]:after:-inset-2.5 [@media(pointer:coarse)]:after:content-['']"
+                size="icon-xs"
+                type="button"
+                variant="ghost"
+                onClick={() => {
+                  const origin =
+                    typeof window !== "undefined"
+                      ? window.location.origin
+                      : "https://your-instance";
+                  void copyCallback(
+                    `${origin}/api/auth/callback/${activeDialog}`,
+                  );
+                }}
+              >
+                {copiedCallback ? (
+                  <CheckIcon className="size-3.5" />
+                ) : (
+                  <CopyIcon className="size-3.5" />
+                )}
+              </Button>
             </DialogDescription>
           </DialogHeader>
 
           <form
-            className="flex flex-col gap-4"
+            className="tone-stack flex flex-col gap-4"
             onSubmit={(event) => {
               event.preventDefault();
               if (activeDialog) handleSaveProvider(activeDialog);
@@ -529,7 +597,7 @@ export function OauthSettingsCard() {
             {activeDialog === "google" && (
               <>
                 <label
-                  className="flex flex-col gap-1.5 text-sm font-medium"
+                  className="tone-field flex flex-col gap-1.5 text-sm font-medium text-tone-ink-secondary"
                   htmlFor="google-client-id"
                 >
                   {t("admin.integrations.oauthClientId")}
@@ -548,7 +616,7 @@ export function OauthSettingsCard() {
                   />
                 </label>
                 <label
-                  className="flex flex-col gap-1.5 text-sm font-medium"
+                  className="tone-field flex flex-col gap-1.5 text-sm font-medium text-tone-ink-secondary"
                   htmlFor="google-client-secret"
                 >
                   {t("admin.integrations.oauthClientSecret")}
@@ -572,7 +640,7 @@ export function OauthSettingsCard() {
             {activeDialog === "github" && (
               <>
                 <label
-                  className="flex flex-col gap-1.5 text-sm font-medium"
+                  className="tone-field flex flex-col gap-1.5 text-sm font-medium text-tone-ink-secondary"
                   htmlFor="github-client-id"
                 >
                   {t("admin.integrations.oauthClientId")}
@@ -591,7 +659,7 @@ export function OauthSettingsCard() {
                   />
                 </label>
                 <label
-                  className="flex flex-col gap-1.5 text-sm font-medium"
+                  className="tone-field flex flex-col gap-1.5 text-sm font-medium text-tone-ink-secondary"
                   htmlFor="github-client-secret"
                 >
                   {t("admin.integrations.oauthClientSecret")}
@@ -620,13 +688,7 @@ export function OauthSettingsCard() {
               >
                 {t("common.cancel")}
               </Button>
-              <Button disabled={editingDisabled} type="submit">
-                {busy && (
-                  <Loader2Icon
-                    className="animate-spin"
-                    data-icon="inline-start"
-                  />
-                )}
+              <Button disabled={editingDisabled} loading={busy} type="submit">
                 {t("common.save")}
               </Button>
             </DialogFooter>
@@ -634,7 +696,13 @@ export function OauthSettingsCard() {
         </DialogContent>
       </Dialog>
 
-      <AlertDialog onOpenChange={setConfirmDelete} open={confirmDelete}>
+      <AlertDialog
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen && busy) return;
+          setConfirmDelete(nextOpen);
+        }}
+        open={confirmDelete}
+      >
         <AlertDialogContent size="sm">
           <AlertDialogHeader>
             <AlertDialogTitle>
@@ -645,12 +713,14 @@ export function OauthSettingsCard() {
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel variant="ghost">
+            <AlertDialogCancel disabled={busy}>
               {t("common.cancel")}
             </AlertDialogCancel>
             <AlertDialogAction
+              disabled={busy}
               variant="destructive"
-              onClick={() => {
+              onClick={(event) => {
+                event.preventDefault();
                 if (config)
                   void run(
                     () => deleteOauthSettings(config.revision),

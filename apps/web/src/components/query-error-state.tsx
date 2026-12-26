@@ -1,4 +1,4 @@
-import { CircleAlertIcon, Loader2Icon } from "lucide-react";
+import { CircleAlertIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Empty,
@@ -25,10 +25,10 @@ export function QueryErrorState({
 }) {
   const { t } = useI18n();
   return (
-    <Empty className={className ?? "min-h-64 text-muted-foreground"}>
+    <Empty className={className ?? "min-h-64 text-tone-ink-muted"}>
       <EmptyHeader>
         <EmptyMedia
-          className="bg-destructive/10 text-destructive"
+          className="border-transparent bg-tone-danger-soft text-[var(--tone-danger-ink)]"
           variant="icon"
         >
           <CircleAlertIcon />
@@ -38,17 +38,11 @@ export function QueryErrorState({
       </EmptyHeader>
       <EmptyContent>
         <Button
-          disabled={isRetrying}
+          loading={isRetrying}
           size="sm"
           variant="outline"
           onClick={onRetry}
         >
-          {isRetrying && (
-            <Loader2Icon
-              className="motion-safe:animate-spin"
-              data-icon="inline-start"
-            />
-          )}
           {t("common.retry")}
         </Button>
       </EmptyContent>

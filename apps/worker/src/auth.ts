@@ -3,6 +3,7 @@ import { drizzleAdapter } from "@better-auth/drizzle-adapter";
 import {
   authAccounts,
   authApiKeys,
+  authInvitations,
   authMembers,
   authOrganizations,
   authSessions,
@@ -41,6 +42,9 @@ const authSchema = {
   apikey: authApiKeys,
   organization: authOrganizations,
   member: authMembers,
+  // Better Auth 1.7 validates every organization-plugin model up front;
+  // FlareMo never issues invitations, but the table must be mapped.
+  invitation: authInvitations,
 };
 
 /**
@@ -234,11 +238,14 @@ export function createFlareMoAuth(
       const authContext = await auth.$context;
       const identifier = `email-verify:${token}`;
       const record =
-        await authContext.internalAdapter.findVerificationValue(identifier);
+        await authContext.internalAdapter.consumeVerificationValue(identifier);
       if (!record) return null;
-      await authContext.internalAdapter.deleteVerificationByIdentifier(
-        identifier,
-      );
+      if (
+        record.expiresAt &&
+        new Date(record.expiresAt).getTime() <= Date.now()
+      ) {
+        return null;
+      }
       return record.value;
     },
     findAuthUserByEmail: async (email) => {
@@ -282,11 +289,14 @@ export function createFlareMoAuth(
       const authContext = await auth.$context;
       const identifier = `email-change:${token}`;
       const record =
-        await authContext.internalAdapter.findVerificationValue(identifier);
+        await authContext.internalAdapter.consumeVerificationValue(identifier);
       if (!record) return null;
-      await authContext.internalAdapter.deleteVerificationByIdentifier(
-        identifier,
-      );
+      if (
+        record.expiresAt &&
+        new Date(record.expiresAt).getTime() <= Date.now()
+      ) {
+        return null;
+      }
       try {
         const parsed = JSON.parse(record.value) as {
           authUserId?: unknown;

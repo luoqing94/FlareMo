@@ -98,6 +98,18 @@ describe("UserService webhooks and the durable outbox", () => {
       { parent: "users/owner", description: "transport lifecycle test" },
     );
     expect(pat.token).toEqual(expect.any(String));
+    const patExpiresAt = Date.parse(
+      (pat.personalAccessToken as { expiresAt?: string } | undefined)
+        ?.expiresAt ?? "invalid",
+    );
+    expect(patExpiresAt).toBeGreaterThan(
+      Date.now() + 364 * 24 * 60 * 60 * 1000,
+    );
+    expect(patExpiresAt).toBeLessThan(Date.now() + 366 * 24 * 60 * 60 * 1000);
+    const adminAttempt = await request("/api/app/admin/settings", {
+      headers: { authorization: `Bearer ${String(pat.token)}` },
+    });
+    expect(adminAttempt.status).toBe(403);
     const patMutation = await request(
       "/memos.api.v1.UserService/CreateUserWebhook",
       {
@@ -273,15 +285,15 @@ describe("UserService webhooks and the durable outbox", () => {
     }
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
-    const request = requests[1];
-    expect(request).toBeDefined();
-    expect(request.url).toBe("https://example.com/outbox-hook");
-    expect(request.headers.get("webhook-id")).toMatch(/^msg_\d+_\d+$/u);
-    expect(request.headers.get("webhook-timestamp")).toMatch(/^\d+$/u);
-    expect(request.headers.get("webhook-signature")).toMatch(
+    const webhookRequest = requests[1];
+    expect(webhookRequest).toBeDefined();
+    expect(webhookRequest.url).toBe("https://example.com/outbox-hook");
+    expect(webhookRequest.headers.get("webhook-id")).toMatch(/^msg_\d+_\d+$/u);
+    expect(webhookRequest.headers.get("webhook-timestamp")).toMatch(/^\d+$/u);
+    expect(webhookRequest.headers.get("webhook-signature")).toMatch(
       /^v1,[A-Za-z0-9+/]+=*$/u,
     );
-    const body = (await request.json()) as Record<string, unknown>;
+    const body = await webhookRequest.json<Record<string, unknown>>();
     expect(body).toMatchObject({
       url: "https://example.com/outbox-hook",
       activityType: "memos.memo.created",
@@ -300,5 +312,45 @@ describe("UserService webhooks and the durable outbox", () => {
       { status: "delivered", attempts: 2, deliveredAt: expect.any(String) },
     ]);
     expect(webhook.signingSecret).toBeUndefined();
+  });
+
+  it("rejects webhook delivery redirects that leave the public internet", async () => {
+    await connectService("UserService", "CreateUserWebhook", {
+      parent: "users/owner",
+      webhook: {
+        url: "https://example.com/redirect-hook",
+        displayName: "Redirect hook",
+      },
+    });
+    await connect("CreateMemo", {
+      memo: { content: "redirect delivery memo" },
+    });
+    const requested: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        requested.push(String(input));
+        return new Response(null, {
+          status: 302,
+          headers: { location: "http://169.254.169.254/latest/meta-data" },
+        });
+      }),
+    );
+    try {
+      await dispatchMemosWebhookOutbox(createDb(env.DB));
+    } finally {
+      vi.unstubAllGlobals();
+    }
+
+    expect(requested).toEqual(["https://example.com/redirect-hook"]);
+    expect(
+      await createDb(env.DB).select().from(memosWebhookDeliveries).all(),
+    ).toMatchObject([
+      {
+        status: "pending",
+        attempts: 1,
+        lastError: "outbound_blocked_host",
+      },
+    ]);
   });
 });

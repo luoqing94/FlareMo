@@ -12,7 +12,6 @@
  * list changes. `node scripts/generate-accent-brand.mjs` from apps/web.
  */
 import { createRequire } from "node:module";
-import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import mkdirp from "node:fs/promises";
 
@@ -23,7 +22,10 @@ const sharp = await (async () => {
   } catch {
     // pnpm hoists sharp somewhere in the workspace store; find it.
     const { readdirSync } = await import("node:fs");
-    const pnpmDir = path.resolve(import.meta.dirname, "../../../node_modules/.pnpm");
+    const pnpmDir = path.resolve(
+      import.meta.dirname,
+      "../../../node_modules/.pnpm",
+    );
     const dir = readdirSync(pnpmDir).find((name) => name.startsWith("sharp@"));
     if (!dir) throw new Error("sharp not found in workspace store");
     return require(path.join(pnpmDir, dir, "node_modules", "sharp"));
@@ -65,7 +67,7 @@ function oklchToRgb(L, C, H) {
   const m = m_ * m_ * m_;
   const s = s_ * s_ * s_;
   return [
-    linearToSrgb(+4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s),
+    linearToSrgb(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s),
     linearToSrgb(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s),
     linearToSrgb(-0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s),
   ];
@@ -104,9 +106,7 @@ async function recolor(sourcePath, outPath, deltaHue, chromaScale) {
     data[i + 2] = b;
   }
   await mkdirp.mkdir(path.dirname(outPath), { recursive: true });
-  await sharp(data, { raw: info })
-    .png({ compressionLevel: 9 })
-    .toFile(outPath);
+  await sharp(data, { raw: info }).png({ compressionLevel: 9 }).toFile(outPath);
 }
 
 const brandDir = path.resolve(import.meta.dirname, "../public/brand");

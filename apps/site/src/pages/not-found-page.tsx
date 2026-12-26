@@ -1,28 +1,43 @@
-import { Link } from "@tanstack/react-router";
+import { Link, useLocation } from "@tanstack/react-router";
+import { ArrowRight, BookOpen } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { NOT_FOUND_COPY } from "@/content/not-found-i18n";
+import { getLocaleFromPath, getLocalizedPath } from "@/lib/seo";
 
 export function NotFoundPage() {
+  const { pathname } = useLocation();
+  const locale = getLocaleFromPath(pathname);
+  const copy = NOT_FOUND_COPY[locale] ?? NOT_FOUND_COPY.en;
+
   return (
-    <div className="container-x flex min-h-[60vh] flex-col items-center justify-center py-20 text-center">
-      <p className="text-7xl font-semibold tracking-tight text-brand-gradient">
-        404
+    <div className="tone-empty-state container-x flex min-h-[60vh] flex-col items-center justify-center py-20 text-center">
+      <Badge variant="secondary" className="font-sans tone-tabular">
+        {copy.eyebrow}
+      </Badge>
+      <h1 className="mt-4 max-w-2xl text-balance text-[length:var(--tone-text-3xl)] font-semibold tracking-[var(--tone-tracking-display)] text-tone-ink sm:text-[length:var(--tone-text-display-sm)]">
+        {copy.title}
+      </h1>
+      <p className="mt-4 max-w-xl text-pretty text-[length:var(--tone-text-base)] leading-[var(--tone-leading-normal)] text-tone-ink-secondary">
+        {copy.description}
       </p>
-      <h1 className="mt-4 text-2xl font-semibold tracking-tight">页面不存在</h1>
-      <p className="mt-2 max-w-md text-sm text-muted-foreground">
-        你访问的地址没有内容。看看文档总览，或者回到首页。
-      </p>
-      <div className="mt-6 flex gap-3">
-        <Link
-          className="rounded-xl border border-border bg-background px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
-          to="/"
+      <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
+        <Button
+          render={<Link to={getLocalizedPath("/", locale)} />}
+          variant="default"
+          className="rounded-[var(--tone-radius-pill)]"
         >
-          首页
-        </Link>
-        <Link
-          className="rounded-xl border border-border bg-background px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
-          to="/docs"
+          <span>{copy.homeCta}</span>
+          <ArrowRight className="tone-rtl-flip size-4 rtl:-rotate-180" />
+        </Button>
+        <Button
+          render={<Link to={getLocalizedPath("/docs", locale)} />}
+          variant="secondary"
+          className="rounded-[var(--tone-radius-pill)]"
         >
-          文档总览
-        </Link>
+          <BookOpen className="size-4 text-tone-ink-secondary" />
+          <span>{copy.docsCta}</span>
+        </Button>
       </div>
     </div>
   );

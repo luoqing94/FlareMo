@@ -29,30 +29,38 @@ export function NewPasswordFields({
   return (
     <>
       <label
-        className="flex flex-col gap-1.5 text-sm font-medium"
+        className="tone-field flex flex-col gap-1.5 text-sm font-medium text-tone-ink-secondary"
         htmlFor={newPasswordId}
       >
         {t("auth.newPassword")}
         <PasswordInput
+          aria-invalid={
+            newPassword.length > 0 && newPassword.length < MIN_PASSWORD_LENGTH
+              ? true
+              : undefined
+          }
           autoComplete="new-password"
           disabled={disabled}
           id={newPasswordId}
-          minLength={MIN_PASSWORD_LENGTH}
           required
           value={newPassword}
           onChange={(event) => onNewPasswordChange(event.target.value)}
         />
       </label>
       <label
-        className="flex flex-col gap-1.5 text-sm font-medium"
+        className="tone-field flex flex-col gap-1.5 text-sm font-medium text-tone-ink-secondary"
         htmlFor={confirmationId}
       >
         {t("auth.confirmPassword")}
         <PasswordInput
+          aria-invalid={
+            confirmation.length > 0 && newPassword !== confirmation
+              ? true
+              : undefined
+          }
           autoComplete="new-password"
           disabled={disabled}
           id={confirmationId}
-          minLength={MIN_PASSWORD_LENGTH}
           required
           value={confirmation}
           onChange={(event) => onConfirmationChange(event.target.value)}

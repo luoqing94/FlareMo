@@ -117,3 +117,161 @@ describe("attachmentObjectResponse range handling", () => {
     expect(response?.headers.get("content-length")).toBe(String(SIZE));
   });
 });
+
+describe("attachmentObjectResponse thumbnail variant", () => {
+  const image = {
+    r2Key: "attachments/user-1/photo.webp",
+    filename: "photo.webp",
+    contentType: "image/webp",
+  } as ObjectResponseInput["attachment"];
+
+  function bucketWithPreview(preview: unknown) {
+    return {
+      get: async (key: string) => {
+        if (key.endsWith(".thumb.webp")) return preview;
+        return {
+          body: new ArrayBuffer(64),
+          httpEtag: '"original"',
+          size: 4096,
+        };
+      },
+    } as unknown as ObjectResponseInput["bucket"];
+  }
+
+  function request(url: string) {
+    return new Request(url, { headers: {} });
+  }
+
+  it("serves the derived preview when one exists", async () => {
+    const preview = {
+      body: new ArrayBuffer(4),
+      httpEtag: '"thumb"',
+      size: 128,
+      httpMetadata: { contentType: "image/webp" },
+    };
+    const response = await attachmentObjectResponse({
+      attachment: image,
+      bucket: bucketWithPreview(preview),
+      cacheControl: "private, max-age=3600",
+      inlineRequested: true,
+      thumbnailRequested: true,
+      request: request("https://flaremo.test/blob?thumbnail=true"),
+    });
+    expect(response?.status).toBe(200);
+    expect(response?.headers.get("content-type")).toBe("image/webp");
+    expect(response?.headers.get("content-length")).toBe("128");
+  });
+
+  it("falls back to the original when no preview was generated", async () => {
+    const response = await attachmentObjectResponse({
+      attachment: image,
+      bucket: bucketWithPreview(undefined),
+      cacheControl: "private, max-age=3600",
+      inlineRequested: true,
+      thumbnailRequested: true,
+      request: request("https://flaremo.test/blob?thumbnail=true"),
+    });
+    expect(response?.status).toBe(200);
+    // The attachment's own type, not the preview's.
+    expect(response?.headers.get("content-type")).toBe("image/webp");
+    expect(response?.headers.get("content-length")).toBe("4096");
+  });
+
+  it("ignores the thumbnail flag when it is not requested", async () => {
+    const response = await attachmentObjectResponse({
+      attachment: image,
+      bucket: bucketWithPreview({
+        body: new ArrayBuffer(4),
+        httpEtag: '"thumb"',
+        size: 128,
+        httpMetadata: { contentType: "image/webp" },
+      }),
+      cacheControl: "private, max-age=3600",
+      inlineRequested: false,
+      request: request("https://flaremo.test/blob"),
+    });
+    expect(response?.headers.get("content-length")).toBe("4096");
+  });
+
+  it("skips the R2 thumbnail GET when metadata records thumbnailSize === 0", async () => {
+    const requestedKeys: string[] = [];
+    const bucket = {
+      get: async (key: string) => {
+        requestedKeys.push(key);
+        return {
+          body: new ArrayBuffer(64),
+          httpEtag: '"original"',
+          size: 4096,
+        };
+      },
+    } as unknown as ObjectResponseInput["bucket"];
+    const legacyImage = {
+      ...image,
+      thumbnailSize: 0,
+      payload: {},
+    };
+
+    const response = await attachmentObjectResponse({
+      attachment: legacyImage,
+      bucket,
+      cacheControl: "private, max-age=3600",
+      inlineRequested: true,
+      thumbnailRequested: true,
+      request: request("https://flaremo.test/blob?thumbnail=true"),
+    });
+    expect(response?.status).toBe(200);
+    expect(requestedKeys).toEqual(["attachments/user-1/photo.webp"]);
+  });
+
+  it("cancels the ReadableStream body when answering 304 Not Modified", async () => {
+    let cancelled = false;
+    const stream = new ReadableStream({
+      cancel() {
+        cancelled = true;
+      },
+    });
+    const bucket = {
+      get: async () => ({
+        body: stream,
+        httpEtag: '"etag-304"',
+        size: 4096,
+      }),
+    } as unknown as ObjectResponseInput["bucket"];
+
+    const response = await attachmentObjectResponse({
+      attachment: image,
+      bucket,
+      cacheControl: "public, max-age=3600",
+      inlineRequested: true,
+      request: new Request("https://flaremo.test/blob", {
+        headers: { "if-none-match": '"etag-304"' },
+      }),
+    });
+    expect(response?.status).toBe(304);
+    expect(response?.headers.get("etag")).toBe('"etag-304"');
+    expect(cancelled).toBe(true);
+  });
+
+  it("answers 304 before touching R2 when D1 attachment.etag matches If-None-Match", async () => {
+    let r2Reads = 0;
+    const bucket = {
+      get: async () => {
+        r2Reads += 1;
+        return null;
+      },
+    } as unknown as ObjectResponseInput["bucket"];
+
+    const response = await attachmentObjectResponse({
+      attachment: { ...image, etag: '"d1-etag-99"' },
+      bucket,
+      cacheControl: "public, max-age=3600",
+      inlineRequested: true,
+      request: new Request("https://flaremo.test/blob", {
+        headers: { "if-none-match": '"d1-etag-99"' },
+      }),
+    });
+    expect(response?.status).toBe(304);
+    expect(response?.headers.get("etag")).toBe('"d1-etag-99"');
+    expect(r2Reads).toBe(0);
+  });
+});

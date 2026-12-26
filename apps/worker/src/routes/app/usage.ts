@@ -10,7 +10,7 @@ import {
   resolveAnalyticsConfig,
 } from "../../cf-analytics";
 import { getRequestContext, type HonoBindings } from "../../context";
-import { createVectorIndex, resolveEmbeddingConfig } from "../../embedding";
+import { resolveEmbeddingConfig } from "../../embedding";
 import { jsonError } from "../../http";
 
 export function registerUsageRoutes(app: Hono<HonoBindings>) {
@@ -26,10 +26,8 @@ export function registerUsageRoutes(app: Hono<HonoBindings>) {
         c.env.FLAREMO_VECTORIZE_QUERIED_LIMIT?.trim() || "30000000",
         10,
       );
-      const report = await reportVectorUsage(
-        db,
-        user,
-        {
+      const [report, plan] = await Promise.all([
+        reportVectorUsage(db, user, {
           provider: config.provider,
           model: config.model,
           dimensions: config.dimensions,
@@ -37,16 +35,12 @@ export function registerUsageRoutes(app: Hono<HonoBindings>) {
           queriedLimit: Number.isFinite(queriedLimit)
             ? queriedLimit
             : 30_000_000,
-        },
-        {
-          memosIndex: createVectorIndex(c.env, "memo"),
-          memoriesIndex: createVectorIndex(c.env, "memory"),
-        },
-      );
-      const plan = await reportPlanUsage(db, limits, {
-        userId: user.id,
-        userLimits,
-      });
+        }),
+        reportPlanUsage(db, limits, {
+          userId: user.id,
+          userLimits,
+        }),
+      ]);
       return c.json({ ...report, plan });
     } catch (error) {
       return jsonError(c, error);

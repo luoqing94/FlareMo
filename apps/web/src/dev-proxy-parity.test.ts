@@ -49,15 +49,17 @@ describe("dev:hot worker proxy", () => {
     // The separator stays: "/share/…" is proxied, the SPA's own "/share" path
     // is not.
     const expected = workerFirst.map((path) => path.replace(/\*$/, ""));
-    expect(proxyPaths(viteConfigSource).sort()).toEqual([...expected].sort());
+    expect(proxyPaths(viteConfigSource).toSorted()).toEqual(
+      expected.toSorted(),
+    );
   });
 
   it("does not shadow frontend routes that share a prefix", () => {
-    // "/article/…" is SSR while "/articles" is the SPA; "/memory/…" is the MCP
-    // endpoint while "/memory" is the SPA. A proxy key without the separator
-    // would serve both from the build the dev server is meant to replace.
+    // "/article/…" is SSR while "/articles" is the SPA. A proxy key without the
+    // separator would serve both from the build the dev server is meant to
+    // replace.
     const paths = proxyPaths(viteConfigSource);
-    const spaPaths = ["/articles", "/memory", "/memo/x", "/projects"];
+    const spaPaths = ["/articles", "/memo/x", "/projects"];
     for (const spaPath of spaPaths) {
       expect(paths.some((path) => spaPath.startsWith(path))).toBe(false);
     }

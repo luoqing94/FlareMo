@@ -10,7 +10,7 @@ import {
   type UserRow,
   users,
 } from "@flaremo/db";
-import { and, asc, desc, eq, gt } from "drizzle-orm";
+import { and, asc, count, desc, eq, gt, sql } from "drizzle-orm";
 import { ConflictError } from "./errors";
 import type { TeamRole, TeamViewer } from "./team-permissions";
 import {
@@ -33,23 +33,26 @@ export type AuthBootstrapStatus = {
 export async function getAuthBootstrapStatus(
   db: FlareMoDb,
 ): Promise<AuthBootstrapStatus> {
-  const [links, bootstrap, authUserRows] = await Promise.all([
+  const [links, bootstrapRows, authUserRows] = await db.batch([
     db.select().from(authUserLinks),
-    db.query.authBootstrap.findFirst({
-      where: eq(authBootstrap.id, OWNER_BOOTSTRAP_ID),
-    }),
-    db.select({ id: authUsers.id }).from(authUsers),
+    db
+      .select()
+      .from(authBootstrap)
+      .where(eq(authBootstrap.id, OWNER_BOOTSTRAP_ID))
+      .limit(1),
+    db.select({ id: authUsers.id }).from(authUsers).limit(1),
   ]);
+  const bootstrap = bootstrapRows[0];
 
   const hasExactCompletedLink = Boolean(
     bootstrap?.state === "complete" &&
-      bootstrap.authUserId &&
-      bootstrap.flaremoUserId === OWNER_FLAREMO_USER_ID &&
-      links.some(
-        (link) =>
-          link.authUserId === bootstrap.authUserId &&
-          link.flaremoUserId === bootstrap.flaremoUserId,
-      ),
+    bootstrap.authUserId &&
+    bootstrap.flaremoUserId === OWNER_FLAREMO_USER_ID &&
+    links.some(
+      (link) =>
+        link.authUserId === bootstrap.authUserId &&
+        link.flaremoUserId === bootstrap.flaremoUserId,
+    ),
   );
 
   if (hasExactCompletedLink) {
@@ -291,11 +294,28 @@ export async function getMembershipState(
     .get();
   if (!row) return null;
   return {
-    role: row.role as TeamRole,
+    role: row.role,
     organizationId: row.organizationId,
     organizationName: row.organizationName,
     expiresAt: row.expiresAt ?? null,
   };
+}
+
+/**
+ * How many people hold a seat in the organization (owner included). The
+ * workspace hides its personal/team split while this is 1: with nobody to
+ * share with, "team space" is just a second name for the same notes.
+ */
+export async function countOrganizationMembers(
+  db: FlareMoDb,
+  organizationId: string,
+): Promise<number> {
+  const row = await db
+    .select({ value: count() })
+    .from(authMembers)
+    .where(eq(authMembers.organizationId, organizationId))
+    .get();
+  return row?.value ?? 0;
 }
 
 /**
@@ -304,7 +324,10 @@ export async function getMembershipState(
  * role is open-ended. Shared by the single-query viewer resolution and the
  * standalone membership lookup so the two can never disagree.
  */
-function isMembershipActive(role: TeamRole, expiresAt: Date | null): boolean {
+export function isMembershipActive(
+  role: TeamRole,
+  expiresAt: Date | null,
+): boolean {
   if (role === "reader" && expiresAt) {
     return expiresAt.getTime() > Date.now();
   }
@@ -336,39 +359,16 @@ export async function getViewerTeamMembership(
   };
 }
 
-export async function getFlaremoUserByAuthUserId(
-  db: FlareMoDb,
-  authUserId: string,
-): Promise<TeamViewer | null> {
-  // Runs on every authenticated request, so the link, the domain user and the
-  // team membership resolve in one indexed join instead of three serial round
-  // trips. The organization is left-joined by its fixed slug first, then the
-  // membership by (auth user, organization) — a miss on either side leaves the
-  // role null, which is exactly the fail-closed shape the old three-step read
-  // produced for a non-member.
-  const row = await db
-    .select({
-      user: users,
-      role: authMembers.role,
-      expiresAt: authMembers.expiresAt,
-      organizationId: authOrganizations.id,
-      organizationName: authOrganizations.name,
-    })
-    .from(authUserLinks)
-    .innerJoin(users, eq(users.id, authUserLinks.flaremoUserId))
-    .leftJoin(authOrganizations, eq(authOrganizations.slug, DEFAULT_TEAM_SLUG))
-    .leftJoin(
-      authMembers,
-      and(
-        eq(authMembers.userId, authUserLinks.authUserId),
-        eq(authMembers.organizationId, authOrganizations.id),
-      ),
-    )
-    .where(eq(authUserLinks.authUserId, authUserId))
-    .get();
-  if (!row) return null;
-
-  const role = (row.role ?? null) as TeamRole | null;
+function buildTeamViewer(row: {
+  user: UserRow;
+  role: TeamRole | null;
+  expiresAt: Date | null;
+  organizationId: string | null;
+  organizationName: string | null;
+  organizationMemberCount: number;
+  hasOtherUsers: boolean;
+}): TeamViewer {
+  const role = row.role ?? null;
   const membership =
     role && row.organizationId && row.organizationName
       ? {
@@ -386,20 +386,52 @@ export async function getFlaremoUserByAuthUserId(
     ...row.user,
     teamRole: activeMembership?.role ?? null,
     teamOrganizationId: activeMembership?.organizationId ?? null,
+    teamOrganizationName: activeMembership?.organizationName ?? null,
+    teamMemberCount: activeMembership ? row.organizationMemberCount : 0,
+    teamMembershipRole: role,
+    teamMembershipExpiresAt: row.expiresAt ?? null,
+    singleUserOnly: !row.hasOtherUsers,
   };
 }
 
-/**
- * The deployment team as the UI sees it: id plus display name. Null when the
- * viewer has no membership — the sidebar hides the team space entirely.
- */
-export async function getViewerTeamInfo(
+export async function getFlaremoUserByAuthUserId(
   db: FlareMoDb,
   authUserId: string,
-): Promise<{ id: string; name: string } | null> {
-  const membership = await getViewerTeamMembership(db, authUserId);
-  if (!membership) return null;
-  return { id: membership.organizationId, name: membership.organizationName };
+): Promise<TeamViewer | null> {
+  // Runs on every authenticated request, so the link, domain user, team
+  // membership, org member count, and single-user check resolve in one indexed
+  // query instead of multiple serial round trips.
+  const row = await db
+    .select({
+      user: users,
+      role: authMembers.role,
+      expiresAt: authMembers.expiresAt,
+      organizationId: authOrganizations.id,
+      organizationName: authOrganizations.name,
+      organizationMemberCount:
+        sql<number>`CASE WHEN ${authOrganizations.id} IS NOT NULL THEN (SELECT count(*) FROM auth_members am2 WHERE am2.organization_id = ${authOrganizations.id}) ELSE 0 END`.mapWith(
+          Number,
+        ),
+      hasOtherUsers:
+        sql<number>`EXISTS (SELECT 1 FROM users u2 WHERE u2.id != ${users.id})`.mapWith(
+          Boolean,
+        ),
+    })
+    .from(authUserLinks)
+    .innerJoin(users, eq(users.id, authUserLinks.flaremoUserId))
+    .leftJoin(authOrganizations, eq(authOrganizations.slug, DEFAULT_TEAM_SLUG))
+    .leftJoin(
+      authMembers,
+      and(
+        eq(authMembers.userId, authUserLinks.authUserId),
+        eq(authMembers.organizationId, authOrganizations.id),
+      ),
+    )
+    .where(eq(authUserLinks.authUserId, authUserId))
+    .get();
+  if (!row) return null;
+
+  return buildTeamViewer(row);
 }
 
 export async function getAuthUserIdByFlaremoUserId(
@@ -478,38 +510,75 @@ export async function listFlaremoUsersWithMemberships(
           }
         : null,
     membership: row.role
-      ? { role: row.role as TeamRole, expiresAt: row.expiresAt ?? null }
+      ? { role: row.role, expiresAt: row.expiresAt ?? null }
       : null,
   }));
 }
 
 /**
- * Resolve a Better Auth session token for the current-Memos auth facade.
+ * Resolve a Better Auth session token for the browser session fast path and
+ * the current-Memos auth facade.
  *
- * Better Auth's browser session remains the source of truth. This helper only
- * lets a Memos-compatible client carry the opaque session token returned by
- * `/api/v1/auth/signin` in an Authorization header; it does not introduce a
- * second token store or a shared-password fallback.
+ * Better Auth's `auth_sessions` table remains the source of truth: querying D1
+ * directly on every request avoids loading Better Auth on warm/cold browser
+ * requests while preserving immediate invalidation on sign-out and password
+ * reset. Joining `auth_users` here gives `/api/app/me` email/username/image in
+ * the same single indexed query.
  */
 export async function getFlaremoUserByAuthSessionToken(
   db: FlareMoDb,
   token: string,
 ) {
-  const session = await db.query.authSessions.findFirst({
-    where: and(
-      eq(authSessions.token, token),
-      gt(authSessions.expiresAt, new Date()),
-    ),
-  });
-  if (!session) return null;
-
-  const user = await getFlaremoUserByAuthUserId(db, session.userId);
-  if (!user) return null;
+  const row = await db
+    .select({
+      session: authSessions,
+      authEmail: authUsers.email,
+      authUsername: authUsers.username,
+      authImage: authUsers.image,
+      user: users,
+      role: authMembers.role,
+      expiresAt: authMembers.expiresAt,
+      organizationId: authOrganizations.id,
+      organizationName: authOrganizations.name,
+      organizationMemberCount:
+        sql<number>`CASE WHEN ${authOrganizations.id} IS NOT NULL THEN (SELECT count(*) FROM auth_members am2 WHERE am2.organization_id = ${authOrganizations.id}) ELSE 0 END`.mapWith(
+          Number,
+        ),
+      hasOtherUsers:
+        sql<number>`EXISTS (SELECT 1 FROM users u2 WHERE u2.id != ${users.id})`.mapWith(
+          Boolean,
+        ),
+    })
+    .from(authSessions)
+    .innerJoin(authUsers, eq(authUsers.id, authSessions.userId))
+    .innerJoin(authUserLinks, eq(authUserLinks.authUserId, authSessions.userId))
+    .innerJoin(users, eq(users.id, authUserLinks.flaremoUserId))
+    .leftJoin(authOrganizations, eq(authOrganizations.slug, DEFAULT_TEAM_SLUG))
+    .leftJoin(
+      authMembers,
+      and(
+        eq(authMembers.userId, authSessions.userId),
+        eq(authMembers.organizationId, authOrganizations.id),
+      ),
+    )
+    .where(
+      and(
+        eq(authSessions.token, token),
+        gt(authSessions.expiresAt, new Date()),
+      ),
+    )
+    .get();
+  if (!row) return null;
 
   return {
-    authUserId: session.userId,
-    session,
-    user,
+    authUserId: row.session.userId,
+    authUser: {
+      email: row.authEmail,
+      username: row.authUsername,
+      image: row.authImage,
+    },
+    session: row.session,
+    user: buildTeamViewer(row),
   };
 }
 

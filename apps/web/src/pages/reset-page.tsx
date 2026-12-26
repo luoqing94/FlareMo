@@ -1,4 +1,4 @@
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { resetPassword } from "@/api";
 import { AuthPageFrame } from "@/components/auth-page-frame";
@@ -6,6 +6,7 @@ import {
   MIN_PASSWORD_LENGTH,
   NewPasswordFields,
 } from "@/components/new-password-fields";
+import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/i18n";
 import { errorMessage } from "@/lib/error";
@@ -48,9 +49,9 @@ export function ResetPage({ token }: { token: string | undefined }) {
   if (done) {
     return (
       <AuthPageFrame title={t("reset.title")}>
-        <p className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-800 dark:text-emerald-200">
+        <Alert role="status" variant="success">
           {t("reset.success")}
-        </p>
+        </Alert>
         <Button
           className="mt-4 w-full"
           variant="brand"
@@ -62,18 +63,35 @@ export function ResetPage({ token }: { token: string | undefined }) {
     );
   }
 
+  if (!token) {
+    return (
+      <AuthPageFrame title={t("reset.title")}>
+        <div className="flex flex-col gap-4" role="status">
+          <Alert variant="destructive">{t("reset.missingToken")}</Alert>
+          <Button render={<Link to="/forgot-password" />} variant="outline">
+            {t("auth.forgotPasswordTitle")}
+          </Button>
+          <p className="text-center text-sm">
+            <Link
+              className="tone-focus rounded-[var(--tone-radius-sm)] text-tone-ink-muted underline-offset-4 hover:text-tone-ink hover:underline"
+              to="/login"
+            >
+              {t("auth.signIn")}
+            </Link>
+          </p>
+        </div>
+      </AuthPageFrame>
+    );
+  }
+
   return (
     <AuthPageFrame
       description={t("reset.description")}
       title={t("reset.title")}
     >
-      {!token && (
-        <p className="mb-4 rounded-lg border border-destructive/30 bg-destructive/8 px-3 py-2 text-sm text-destructive">
-          {t("reset.missingToken")}
-        </p>
-      )}
       <form
         className="flex flex-col gap-4"
+        noValidate
         onSubmit={(event) => {
           event.preventDefault();
           void handleSubmit();
@@ -87,14 +105,18 @@ export function ResetPage({ token }: { token: string | undefined }) {
           onConfirmationChange={setConfirmation}
           onNewPasswordChange={setNewPassword}
         />
-        {formError && (
-          <p className="rounded-lg border border-destructive/30 bg-destructive/8 px-3 py-2 text-sm text-destructive">
-            {formError}
-          </p>
-        )}
-        <Button disabled={isSubmitting || !token} type="submit" variant="brand">
-          {isSubmitting ? t("reset.submitting") : t("reset.submit")}
+        {formError && <Alert variant="destructive">{formError}</Alert>}
+        <Button loading={isSubmitting} type="submit" variant="brand">
+          {t("reset.submit")}
         </Button>
+        <p className="text-center text-sm">
+          <Link
+            className="tone-focus rounded-[var(--tone-radius-sm)] text-tone-ink-muted underline-offset-4 hover:text-tone-ink hover:underline"
+            to="/login"
+          >
+            {t("auth.signIn")}
+          </Link>
+        </p>
       </form>
     </AuthPageFrame>
   );

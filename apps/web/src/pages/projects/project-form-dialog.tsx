@@ -1,5 +1,5 @@
 import { useMutation } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { createProject, type Project, updateProject } from "@/api";
 import { Button } from "@/components/ui/button";
@@ -32,14 +32,24 @@ export function ProjectFormDialog({
   const [name, setName] = useState(project?.name ?? "");
   const [description, setDescription] = useState(project?.description ?? "");
 
+  useEffect(() => {
+    if (open) {
+      setName(project?.name ?? "");
+      setDescription(project?.description ?? "");
+    }
+  }, [open, project]);
+
   const saveMutation = useMutation({
     mutationFn: () =>
       project
         ? updateProject(stripResourceName(project.id, "projects"), {
-            name,
+            name: name.trim(),
             description: description || null,
           })
-        : createProject({ name, description: description || undefined }),
+        : createProject({
+            name: name.trim(),
+            description: description || undefined,
+          }),
     onSuccess: () => {
       toast.success(
         t(project ? "toast.projectUpdated" : "toast.projectCreated"),
@@ -62,6 +72,8 @@ export function ProjectFormDialog({
       ),
   });
 
+  const canSave = Boolean(name.trim()) && !saveMutation.isPending;
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md">
@@ -70,12 +82,26 @@ export function ProjectFormDialog({
             {project ? t("projects.editProject") : t("projects.newProject")}
           </DialogTitle>
         </DialogHeader>
-        <div className="flex flex-col gap-4">
+        <form
+          className="flex flex-col gap-[var(--tone-space-4)]"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (canSave) saveMutation.mutate();
+          }}
+        >
           <Field label={t("projects.field.name")}>
             <Input
               value={name}
               placeholder={t("projects.namePlaceholder")}
               onChange={(event) => setName(event.target.value)}
+              onKeyDown={(event) => {
+                if (
+                  event.key === "Enter" &&
+                  (event.nativeEvent.isComposing || event.keyCode === 229)
+                ) {
+                  event.preventDefault();
+                }
+              }}
             />
           </Field>
           <Field label={t("projects.field.description")}>
@@ -83,17 +109,41 @@ export function ProjectFormDialog({
               rows={3}
               value={description}
               onChange={(event) => setDescription(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing || event.keyCode === 229) {
+                  return;
+                }
+                if (
+                  event.key === "Enter" &&
+                  (event.metaKey || event.ctrlKey) &&
+                  canSave
+                ) {
+                  event.preventDefault();
+                  saveMutation.mutate();
+                }
+              }}
             />
           </Field>
-        </div>
-        <DialogFooter>
-          <Button
-            disabled={!name.trim() || saveMutation.isPending}
-            onClick={() => saveMutation.mutate()}
-          >
-            {t("common.save")}
-          </Button>
-        </DialogFooter>
+          <DialogFooter>
+            <Button
+              disabled={saveMutation.isPending}
+              type="button"
+              variant="outline"
+              onClick={() => onOpenChange(false)}
+            >
+              {t("common.cancel")}
+            </Button>
+            <Button
+              disabled={!name.trim()}
+              loading={saveMutation.isPending}
+              type="submit"
+            >
+              {project
+                ? t("projects.saveProject")
+                : t("projects.createProject")}
+            </Button>
+          </DialogFooter>
+        </form>
       </DialogContent>
     </Dialog>
   );

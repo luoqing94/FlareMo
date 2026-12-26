@@ -1,5 +1,14 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
 import { useI18n } from "@/i18n";
+
+type TencentCaptchaInstance = { show?: () => void };
+type TencentCaptchaWindow = Window & {
+  TencentCaptcha?: new (
+    appId: string,
+    cb: (res: unknown) => void,
+  ) => TencentCaptchaInstance;
+};
 
 /**
  * Dynamic captcha host for the register form. Renders nothing for provider
@@ -25,71 +34,97 @@ export function CaptchaField({
   const [failed, setFailed] = useState(false);
   const callbackRef = useRef(onTicket);
   callbackRef.current = onTicket;
+  const instanceRef = useRef<TencentCaptchaInstance | null>(null);
+
+  const openWidget = useCallback(() => {
+    if (!siteKey) return;
+    const win = window as TencentCaptchaWindow;
+    if (!win.TencentCaptcha) {
+      setFailed(true);
+      setVerifying(false);
+      return;
+    }
+    setVerifying(true);
+    setFailed(false);
+    try {
+      const instance =
+        instanceRef.current ??
+        new win.TencentCaptcha(siteKey, (result) => {
+          setVerifying(false);
+          const res = result as {
+            ret?: number;
+            ticket?: string;
+            randstr?: string;
+          };
+          if (res.ret === 0 && res.ticket) {
+            setFailed(false);
+            callbackRef.current(res.ticket, res.randstr ?? "");
+          } else {
+            setFailed(true);
+          }
+        });
+      instanceRef.current = instance;
+      if (typeof instance?.show === "function") {
+        instance.show();
+      } else {
+        setVerifying(false);
+      }
+    } catch {
+      setVerifying(false);
+      setFailed(true);
+    }
+  }, [siteKey]);
 
   useEffect(() => {
     if (provider !== "tencent" || !siteKey) return;
     setFailed(false);
+    instanceRef.current = null;
     const existing = document.querySelector<HTMLScriptElement>(
       "script[data-flaremo-captcha]",
     );
-    const load = () => {
-      const win = window as unknown as {
-        TencentCaptcha?: (appId: string, cb: (res: unknown) => void) => void;
-      };
-      if (!win.TencentCaptcha) return;
-      win.TencentCaptcha(String(siteKey), (result) => {
-        const res = result as {
-          ret?: number;
-          ticket?: string;
-          randstr?: string;
-        };
-        if (res.ret === 0 && res.ticket) {
-          setFailed(false);
-          callbackRef.current(res.ticket, res.randstr ?? "");
-        } else {
-          setFailed(true);
-        }
-      });
-    };
+    const onLoad = () => openWidget();
     if (existing) {
-      existing.addEventListener("load", load);
-      return () => existing.removeEventListener("load", load);
+      if ((window as TencentCaptchaWindow).TencentCaptcha) {
+        onLoad();
+        return;
+      }
+      existing.addEventListener("load", onLoad);
+      return () => existing.removeEventListener("load", onLoad);
     }
     const script = document.createElement("script");
     script.dataset.flaremoCaptcha = "1";
     script.src = "https://ssl.captcha.qq.com/TCaptcha.js";
     script.async = true;
-    script.addEventListener("load", load);
+    script.addEventListener("load", onLoad);
     document.head.appendChild(script);
-    return () => script.removeEventListener("load", load);
-  }, [provider, siteKey]);
+    return () => script.removeEventListener("load", onLoad);
+  }, [provider, siteKey, openWidget]);
 
   if (provider === "none") return null;
 
   return (
     <div className="flex flex-col gap-1.5">
       {provider === "tencent" ? (
-        <button
-          className="w-fit rounded-md border border-border bg-background px-3 py-1.5 text-sm font-medium text-foreground hover:bg-accent"
-          disabled={disabled || verifying}
-          onClick={() => {
-            setVerifying(true);
-            setFailed(false);
-            // The Tencent widget shows itself; this button is the fallback
-            // trigger for the load callback installed above.
-            window.setTimeout(() => setVerifying(false), 600);
-          }}
+        <Button
+          className="min-w-28 w-fit"
+          disabled={disabled}
+          loading={verifying}
+          size="sm"
+          variant="outline"
+          onClick={openWidget}
           type="button"
         >
-          {verifying ? t("auth.captchaVerifying") : t("auth.captchaRequired")}
-        </button>
+          {t("auth.captchaVerifyAction")}
+        </Button>
       ) : (
-        <p className="text-xs text-muted-foreground">
+        <p className="text-[13px] text-tone-ink-muted">
           {t("auth.captchaRequired")}
         </p>
       )}
       {failed && (
-        <p className="text-sm text-destructive">{t("auth.captchaFailed")}</p>
+        <p className="text-sm text-[var(--tone-danger-ink)]">
+          {t("auth.captchaFailed")}
+        </p>
       )}
     </div>
   );

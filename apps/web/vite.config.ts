@@ -2,6 +2,7 @@ import path from "node:path";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
+import { pruneToneCssPlugin } from "./vite-prune-tone-css.ts";
 
 // `pnpm dev:hot` runs this dev server next to `wrangler dev`, which keeps the
 // Worker side hot too. The Worker owns the API, the SSR share/article pages, R2
@@ -31,8 +32,8 @@ const WORKER_PROXY = {
 // trailing `*` dropped: Vite matches these as path prefixes while Cloudflare
 // matches its entries as globs, and the trailing slash is what keeps a prefix
 // from over-reaching. Without it `/article` would also swallow the SPA's
-// `/articles` route, and `/memory` its `/memory` route, serving both from the
-// stale build this dev server exists to replace. A parity test in
+// `/articles` route, serving both from the stale build this dev server exists
+// to replace. A parity test in
 // src/dev-proxy-parity.test.ts fails if the two lists drift.
 
 // https://vite.dev/config/
@@ -55,6 +56,15 @@ export default defineConfig({
             // TipTap + ProseMirror: only the lazy rich composer chunk needs
             // it; keeping it in its own chunk keeps the initial load free of
             // the editor.
+            // Floating UI is shared by Base UI (eager: tooltips, menus) and
+            // the TipTap bubble menu (lazy). Without its own group it joins
+            // vendor-tiptap through the lazy dependency and drags the whole
+            // editor chunk into the first screen's preload list.
+            {
+              name: "vendor-floating",
+              test: /node_modules[\\/]@floating-ui[\\/]/,
+              priority: 5,
+            },
             {
               name: "vendor-tiptap",
               test: /node_modules[\\/]@tiptap[\\/]/,
@@ -69,16 +79,34 @@ export default defineConfig({
             {
               name: "vendor-tanstack",
               test: /node_modules[\\/]@tanstack[\\/]/,
+              priority: 6,
+            },
+            // Consolidate initial-entry UI & utility vendors without pulling
+            // lazy-route Base UI widgets or icons into the `/` entry graph.
+            {
+              name: "vendor-ui",
+              test: /node_modules[\\/](@base-ui|lucide-react|sonner|better-auth|tailwind-merge|clsx|class-variance-authority)[\\/]/,
+              tags: ["$initial"],
+              priority: 4,
+            },
+            // Consolidate initial-entry shared app modules so 40+ tiny helpers
+            // (button, dialog, query-keys, i18n...) do not fragment into dozens
+            // of `<link rel="modulepreload">` requests on `/`.
+            {
+              name: "app-shell",
+              test: /apps[\\/]web[\\/]src[\\/]/,
+              tags: ["$initial"],
+              priority: 1,
             },
           ],
         },
       },
     },
   },
-  plugins: [react(), tailwindcss()],
+  plugins: [pruneToneCssPlugin(import.meta.dirname), react(), tailwindcss()],
   resolve: {
     alias: {
-      "@": path.resolve(__dirname, "./src"),
+      "@": path.resolve(import.meta.dirname, "./src"),
     },
   },
   server: {
@@ -94,7 +122,6 @@ export default defineConfig({
       "/feed.xml": WORKER_PROXY,
       "/file/": WORKER_PROXY,
       "/mcp": WORKER_PROXY,
-      "/memory/": WORKER_PROXY,
       "/memos.api.v1.": WORKER_PROXY,
       "/openapi.json": WORKER_PROXY,
       "/share/": WORKER_PROXY,

@@ -7,6 +7,7 @@
 
 import type { UseQueryResult } from "@tanstack/react-query";
 import type { PersonalAccessToken } from "@/api";
+import { SettingsSectionGroup } from "@/components/settings-section";
 import type { TranslationKey, TranslationParams } from "@/i18n";
 import {
   AccountCredentialsSection,
@@ -14,7 +15,6 @@ import {
 } from "./account-credentials-section";
 import { AccountProfileSection } from "./account-profile-section";
 import { AccountTokensSection } from "./account-tokens-section";
-import { SettingsSectionGroup } from "./apple-settings-ui";
 
 export { MIN_PASSWORD_LENGTH } from "./account-panel-presets";
 
@@ -52,6 +52,7 @@ export type AccountPanelProps = {
   deleteAccountIsPending: boolean;
   deleteError: string | null;
   deletePassword: string;
+  setDeleteError: (value: string | null) => void;
   emailCurrentPassword: string;
   emailError: string | null;
   emailVerificationPending: boolean;
@@ -79,13 +80,16 @@ export type AccountPanelProps = {
   revokingTokenId: string | undefined;
   setTokenExpiryDays: (value: string) => void;
   setTokenName: (value: string) => void;
+  setTokenScopes: (value: import("@flaremo/contracts").MemosPatScope[]) => void;
+  tokenCopyError: string | null;
+  tokenCreateError: string | null;
   tokenError: string | null;
   tokenExpiryDays: string;
   tokenName: string;
-  tokensQuery: UseQueryResult<
-    { personal_access_tokens: PersonalAccessToken[] },
-    Error
-  >;
+  tokenScopes: import("@flaremo/contracts").MemosPatScope[];
+  tokensQuery: UseQueryResult<{
+    personal_access_tokens: PersonalAccessToken[];
+  }>;
   onCopyToken: () => Promise<void>;
   onCreateToken: () => Promise<void>;
   onRevokeToken: (id: string) => Promise<void>;
@@ -127,6 +131,7 @@ export function AccountPanel({
   deleteAccountIsPending,
   deleteError,
   deletePassword,
+  setDeleteError,
   emailCurrentPassword,
   emailError,
   emailVerificationPending,
@@ -153,9 +158,13 @@ export function AccountPanel({
   revokingTokenId,
   setTokenExpiryDays,
   setTokenName,
+  setTokenScopes,
+  tokenCopyError,
+  tokenCreateError,
   tokenError,
   tokenExpiryDays,
   tokenName,
+  tokenScopes,
   tokensQuery,
   onCopyToken,
   onCreateToken,
@@ -166,9 +175,9 @@ export function AccountPanel({
   t,
 }: AccountPanelProps) {
   return (
-    <div className="flex flex-col gap-5">
+    <div className="tone-stack flex flex-col gap-5">
       {/* 1. Account & Credentials */}
-      <SettingsSectionGroup title={t("settings.group.account")}>
+      <SettingsSectionGroup>
         <AccountProfileSection
           accountError={accountError}
           avatarError={avatarError}
@@ -230,10 +239,14 @@ export function AccountPanel({
         revokingTokenId={revokingTokenId}
         setTokenExpiryDays={setTokenExpiryDays}
         setTokenName={setTokenName}
+        setTokenScopes={setTokenScopes}
         t={t}
+        tokenCopyError={tokenCopyError}
+        tokenCreateError={tokenCreateError}
         tokenError={tokenError}
         tokenExpiryDays={tokenExpiryDays}
         tokenName={tokenName}
+        tokenScopes={tokenScopes}
         tokensQuery={tokensQuery}
       />
 
@@ -244,6 +257,7 @@ export function AccountPanel({
           deleteError={deleteError}
           deletePassword={deletePassword}
           onDeleteAccount={onDeleteAccount}
+          setDeleteError={setDeleteError}
           setDeletePassword={setDeletePassword}
           t={t}
         />

@@ -2,11 +2,11 @@ import { useQuery } from "@tanstack/react-query";
 import {
   ArrowRightIcon,
   CheckSquareIcon,
+  CircleAlertIcon,
   FileTextIcon,
-  Loader2Icon,
   PlusIcon,
+  ScanSearchIcon,
   SearchIcon,
-  SparklesIcon,
   SunMoonIcon,
   XIcon,
 } from "lucide-react";
@@ -18,16 +18,22 @@ import {
   useState,
 } from "react";
 import { listMemos, type Memo, type Task } from "@/api";
+import { formatScheduleDay } from "@/components/composer/composer-schedule-menu";
 import { useTheme } from "@/components/theme-provider";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { EmptyMedia } from "@/components/ui/empty";
 import {
   InputGroup,
   InputGroupAddon,
   InputGroupButton,
   InputGroupInput,
 } from "@/components/ui/input-group";
+import { Kbd } from "@/components/ui/kbd";
+import { Spinner } from "@/components/ui/spinner";
 import { useI18n } from "@/i18n";
+import { formatMemoRelativeTime, memoExcerpt } from "@/lib/memo";
+import { queryKeys } from "@/lib/query-keys";
 import { cn } from "@/lib/utils";
 
 export type SpotlightSearchProps = {
@@ -61,31 +67,38 @@ export function SpotlightSearch({
   semanticPending = false,
   isSearching = false,
 }: SpotlightSearchProps) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const { theme, setTheme } = useTheme();
   const inputRef = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState(query);
   const [selectedIndex, setSelectedIndex] = useState(0);
+  // Local filtering answers every keystroke; the network probe is debounced
+  // and paused while an IME composition is in flight, so typing Chinese does
+  // not fire one request per candidate character.
+  const [debouncedDraft, setDebouncedDraft] = useState("");
+  const [composing, setComposing] = useState(false);
 
   // Synchronize draft with query when opened
   useEffect(() => {
     if (!open) return;
     setDraft(query);
     setSelectedIndex(0);
-    // Focus lands after the dialog's open animation; the timer is cleared on
-    // close/unmount so it can never steal focus back to a hidden input.
-    const timer = setTimeout(() => inputRef.current?.focus(), 50);
-    return () => clearTimeout(timer);
   }, [open, query]);
 
   const trimmedDraft = draft.trim();
 
+  useEffect(() => {
+    if (!open || composing) return undefined;
+    const timer = setTimeout(() => setDebouncedDraft(trimmedDraft), 250);
+    return () => clearTimeout(timer);
+  }, [composing, open, trimmedDraft]);
+
   // Instant global search probe across the entire corpus
   const remoteMemosQuery = useQuery({
-    queryKey: ["spotlight-remote-memos", trimmedDraft],
+    queryKey: queryKeys.spotlightRemoteMemos(debouncedDraft),
     queryFn: ({ signal }) =>
-      listMemos({ q: trimmedDraft, page_size: 6 }, signal),
-    enabled: open && trimmedDraft.length >= 1,
+      listMemos({ q: debouncedDraft, page_size: 6 }, signal),
+    enabled: open && debouncedDraft.length >= 1,
     staleTime: 10_000,
   });
 
@@ -106,14 +119,16 @@ export function SpotlightSearch({
   // immediately to memory cache so keystroke feedback is instant.
   const matchingMemos = useMemo(() => {
     if (!trimmedDraft) return [];
-    if (remoteMemosQuery.data?.memos) {
+    // Do not show the previous query's remote page while the current draft is
+    // still inside its debounce window; the local cache covers that gap.
+    if (debouncedDraft === trimmedDraft && remoteMemosQuery.data?.memos) {
       return remoteMemosQuery.data.memos.slice(0, 6);
     }
     const q = trimmedDraft.toLowerCase();
     return memos
       .filter((memo) => memo.content.toLowerCase().includes(q))
       .slice(0, 5);
-  }, [trimmedDraft, remoteMemosQuery.data, memos]);
+  }, [debouncedDraft, trimmedDraft, remoteMemosQuery.data, memos]);
 
   // Collect all selectable action items
   type SearchActionItem = {
@@ -135,7 +150,6 @@ export function SpotlightSearch({
         id: "apply-filter",
         type: "action",
         title: t("search.viewInTimeline", { query: q }),
-        subtitle: t("search.pressEnterHint"),
         icon: SearchIcon,
         onExecute: () => {
           onQueryChange(draft);
@@ -150,7 +164,7 @@ export function SpotlightSearch({
           type: "task",
           title: task.title,
           subtitle: task.due_at
-            ? `${t("projects.field.dueDate")}: ${task.due_at}`
+            ? `${t("projects.field.dueDate")}: ${formatScheduleDay(task.due_at.slice(0, 10), locale)}`
             : undefined,
           icon: CheckSquareIcon,
           onExecute: () => {
@@ -166,12 +180,19 @@ export function SpotlightSearch({
 
       // Memos
       for (const memo of matchingMemos) {
-        const preview = memo.content.replace(/\s+/g, " ").slice(0, 70);
+        // Plain prose, not raw markdown: `- [ ]`, `**` and fences read as
+        // noise on one truncated line.
+        const preview =
+          memoExcerpt(memo.content, 70) ||
+          memo.content.replace(/\s+/g, " ").slice(0, 70);
+        const time = memo.display_time ?? memo.create_time;
         items.push({
           id: `memo-${memo.id}`,
           type: "memo",
           title: preview,
-          subtitle: (memo.display_time ?? memo.create_time)?.slice(0, 10),
+          // The local day, like the timeline: an ISO slice is the UTC date
+          // and named the wrong day for a late-evening note east of UTC.
+          subtitle: time ? formatMemoRelativeTime(time, locale) : undefined,
           icon: FileTextIcon,
           onExecute: () => {
             onOpenChange(false);
@@ -209,7 +230,12 @@ export function SpotlightSearch({
               : t("theme.system"),
         icon: SunMoonIcon,
         onExecute: () => {
-          setTheme(theme === "dark" ? "light" : "dark");
+          const isDark =
+            theme === "dark" ||
+            (theme === "system" &&
+              typeof window !== "undefined" &&
+              window.matchMedia("(prefers-color-scheme: dark)").matches);
+          setTheme(isDark ? "light" : "dark");
           onOpenChange(false);
         },
       });
@@ -226,22 +252,43 @@ export function SpotlightSearch({
     onSelectMemo,
     onNewMemo,
     t,
+    locale,
     theme,
     setTheme,
   ]);
 
+  const activeIndex =
+    actionItems.length > 0
+      ? Math.min(selectedIndex, actionItems.length - 1)
+      : -1;
+
+  useEffect(() => {
+    if (!open || activeIndex < 0) return;
+    document
+      .getElementById(`spotlight-option-${activeIndex}`)
+      ?.scrollIntoView?.({ block: "nearest" });
+  }, [activeIndex, open]);
+
   const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.nativeEvent.isComposing || event.keyCode === 229 || composing) {
+      if (event.key === "Enter") event.preventDefault();
+      return;
+    }
     if (event.key === "ArrowDown") {
       event.preventDefault();
-      setSelectedIndex((prev) => (prev + 1) % Math.max(1, actionItems.length));
+      if (actionItems.length > 0) {
+        setSelectedIndex((activeIndex + 1) % actionItems.length);
+      }
     } else if (event.key === "ArrowUp") {
       event.preventDefault();
-      setSelectedIndex((prev) =>
-        prev <= 0 ? Math.max(0, actionItems.length - 1) : prev - 1,
-      );
+      if (actionItems.length > 0) {
+        setSelectedIndex(
+          activeIndex <= 0 ? actionItems.length - 1 : activeIndex - 1,
+        );
+      }
     } else if (event.key === "Enter") {
       event.preventDefault();
-      const current = actionItems[selectedIndex];
+      const current = activeIndex >= 0 ? actionItems[activeIndex] : undefined;
       if (current) {
         current.onExecute();
       } else if (draft.trim()) {
@@ -257,39 +304,55 @@ export function SpotlightSearch({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
+        initialFocus={inputRef}
         showCloseButton={false}
-        className="top-[20%] translate-y-0 w-full max-w-lg overflow-hidden rounded-2xl border border-border/80 bg-popover/95 p-0 shadow-2xl backdrop-blur-xl sm:max-w-xl"
+        // gap-0: the dialog's own gap-4 stacked 16px of dead air above and
+        // below the result list.
+        className="top-[12%] w-full max-w-[min(32rem,calc(100%-1.5rem))] translate-y-0 gap-0 overflow-hidden rounded-[var(--tone-radius-xl)] p-0 sm:top-[18%] sm:max-w-xl"
       >
         <DialogTitle className="sr-only">{t("common.search")}</DialogTitle>
 
         {/* Search Input Bar */}
-        <div className="border-b border-border/60 p-2.5">
-          <InputGroup className="h-11 border-none bg-transparent shadow-none ring-0 focus-within:ring-0">
-            <InputGroupAddon className="pl-1 text-muted-foreground">
+        <div className="border-b border-tone-border-subtle p-2.5">
+          {/* The palette itself is the field: zero out InputGroup's inner focus
+              shadow so the dialog border owns focus cleanly. */}
+          <InputGroup className="h-11 border-none bg-transparent shadow-none has-[[data-slot=input-group-control]:focus-visible]:border-transparent has-[[data-slot=input-group-control]:focus-visible]:shadow-none">
+            <InputGroupAddon className="ps-1 text-tone-ink-muted">
               {isSearching || remoteMemosQuery.isFetching ? (
-                <Loader2Icon className="size-4.5 animate-spin text-primary" />
+                <Spinner className="size-4.5 text-tone-ink-muted" />
               ) : (
                 <SearchIcon className="size-4.5" />
               )}
             </InputGroupAddon>
             <InputGroupInput
               ref={inputRef}
+              role="combobox"
+              aria-autocomplete="list"
+              aria-expanded={actionItems.length > 0}
+              aria-controls="spotlight-results"
+              aria-activedescendant={
+                activeIndex >= 0 ? `spotlight-option-${activeIndex}` : undefined
+              }
               value={draft}
               onChange={(e) => {
                 setDraft(e.target.value);
                 setSelectedIndex(0);
               }}
+              onCompositionEnd={() => setComposing(false)}
+              onCompositionStart={() => setComposing(true)}
               onKeyDown={handleKeyDown}
               placeholder={
                 semanticMode
                   ? t("search.semanticPlaceholder")
                   : t("search.spotlightPlaceholder")
               }
-              className="h-full border-none bg-transparent px-2 text-sm shadow-none focus-visible:ring-0"
+              className="h-full border-none bg-transparent px-2 text-base shadow-none focus-visible:shadow-none sm:text-sm"
             />
-            <InputGroupAddon align="inline-end" className="gap-1 pr-1">
+            <InputGroupAddon align="inline-end" className="gap-1 pe-1">
               {draft && (
                 <InputGroupButton
+                  aria-label={t("search.clear")}
+                  className="relative [@media(any-pointer:coarse)]:after:absolute [@media(any-pointer:coarse)]:after:-inset-2.5"
                   size="icon-xs"
                   variant="ghost"
                   onClick={() => {
@@ -304,21 +367,19 @@ export function SpotlightSearch({
               )}
               {onToggleSemantic && (
                 <Button
+                  aria-label={t("search.semanticToggle")}
+                  aria-pressed={semanticMode}
                   size="xs"
                   variant={semanticMode ? "secondary" : "ghost"}
                   onClick={onToggleSemantic}
-                  disabled={semanticPending}
+                  loading={semanticPending}
                   className={cn(
-                    "h-7 gap-1 rounded-md px-2 text-xs",
-                    semanticMode && "bg-primary/10 text-primary font-medium",
+                    "relative h-7 gap-1 rounded-[var(--tone-radius-sm)] px-2 text-xs [@media(any-pointer:coarse)]:after:absolute [@media(any-pointer:coarse)]:after:-inset-y-2 [@media(any-pointer:coarse)]:after:inset-x-0",
+                    semanticMode && "font-medium text-tone-ink",
                   )}
                   title={t("search.semanticToggle")}
                 >
-                  {semanticPending ? (
-                    <Loader2Icon className="size-3.5 animate-spin" />
-                  ) : (
-                    <SparklesIcon className="size-3.5" />
-                  )}
+                  <ScanSearchIcon className="size-3.5" />
                   <span className="hidden sm:inline">
                     {t("search.semanticToggleShort")}
                   </span>
@@ -328,84 +389,112 @@ export function SpotlightSearch({
           </InputGroup>
         </div>
 
+        {remoteMemosQuery.isError && (
+          <div
+            className="mx-2.5 mt-2 flex items-center gap-2 rounded-[var(--tone-radius-md)] border border-tone-border bg-tone-subtle px-2.5 py-2 text-xs text-[var(--tone-danger-ink)]"
+            role="alert"
+          >
+            <CircleAlertIcon className="size-3.5 shrink-0" />
+            <span className="min-w-0 flex-1 text-start">
+              {t("search.remoteUnavailable")}
+            </span>
+            <Button
+              className="relative h-6 px-1.5 text-xs text-[var(--tone-danger-ink)] hover:bg-tone-hover hover:text-[var(--tone-danger-ink)] [@media(any-pointer:coarse)]:after:absolute [@media(any-pointer:coarse)]:after:-inset-2.5"
+              loading={remoteMemosQuery.isFetching}
+              onClick={() => void remoteMemosQuery.refetch()}
+              size="xs"
+              type="button"
+              variant="ghost"
+            >
+              {t("common.retry")}
+            </Button>
+          </div>
+        )}
+
         {/* Results / Suggestions List */}
-        <div className="max-h-[380px] overflow-y-auto p-2 divide-y divide-border/20">
+        <div
+          aria-label={t("search.spotlightPlaceholder")}
+          className="tone-scrollbar max-h-[min(380px,50vh)] overflow-y-auto p-1.5"
+          id="spotlight-results"
+          role="listbox"
+        >
           {actionItems.length > 0 ? (
             <div className="flex flex-col gap-0.5">
               {actionItems.map((item, idx) => {
                 const Icon = item.icon;
-                const isSelected = selectedIndex === idx;
+                const isSelected = activeIndex === idx;
                 return (
                   <button
                     key={item.id}
+                    id={`spotlight-option-${idx}`}
+                    role="option"
+                    aria-selected={isSelected}
                     type="button"
                     onClick={item.onExecute}
                     onMouseEnter={() => setSelectedIndex(idx)}
                     className={cn(
-                      "flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left transition-colors cursor-pointer",
+                      "tone-menu-item tone-focus flex w-full cursor-pointer items-center gap-3 rounded-[var(--tone-radius-md)] px-2.5 py-2 text-start",
                       isSelected
-                        ? "bg-accent text-accent-foreground shadow-2xs"
-                        : "text-foreground hover:bg-accent/50",
+                        ? "bg-tone-hover text-tone-ink"
+                        : "text-tone-ink-secondary",
                     )}
                   >
-                    <div
+                    <Icon
+                      aria-hidden="true"
                       className={cn(
-                        "flex size-7 shrink-0 items-center justify-center rounded-lg border border-border/40",
-                        isSelected
-                          ? "bg-primary/15 text-primary"
-                          : "bg-muted text-muted-foreground",
+                        "size-4 shrink-0",
+                        isSelected ? "text-tone-ink" : "text-tone-ink-muted",
                       )}
-                    >
-                      <Icon className="size-3.5" />
-                    </div>
+                    />
 
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-xs font-medium leading-tight">
+                      <p className="truncate text-sm leading-snug text-tone-ink">
                         {item.title}
                       </p>
                       {item.subtitle && (
-                        <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
+                        <p className="mt-0.5 truncate text-[13px] text-tone-ink-muted">
                           {item.subtitle}
                         </p>
                       )}
                     </div>
 
                     {item.type === "action" && (
-                      <ArrowRightIcon className="size-3.5 shrink-0 text-muted-foreground/60" />
+                      <ArrowRightIcon
+                        className={cn(
+                          "size-3.5 shrink-0 text-tone-ink-faint transition-opacity duration-100 rtl:rotate-180",
+                          isSelected ? "opacity-100" : "opacity-0",
+                        )}
+                      />
                     )}
                   </button>
                 );
               })}
             </div>
           ) : (
-            <div className="flex flex-col items-center justify-center py-8 text-center text-xs text-muted-foreground">
-              <SearchIcon className="size-6 text-muted-foreground/40 mb-2" />
+            <div className="flex flex-col items-center justify-center py-8 text-center text-sm text-tone-ink-muted">
+              <EmptyMedia variant="icon">
+                <SearchIcon />
+              </EmptyMedia>
               <span>{t("search.emptyHint")}</span>
             </div>
           )}
         </div>
 
         {/* Footer shortcuts hint */}
-        <div className="flex items-center justify-between border-t border-border/40 bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
-          <div className="flex items-center gap-2">
-            <span>
-              <kbd className="rounded border bg-background px-1 py-0.5 text-[10px] font-mono">
-                ↑↓
-              </kbd>{" "}
+        <div className="hidden items-center justify-between border-t border-tone-border-subtle px-3.5 py-2 text-xs text-tone-ink-muted sm:flex">
+          <div className="flex items-center gap-3">
+            <span className="inline-flex items-center gap-1.5">
+              <Kbd>↑↓</Kbd>
               {t("search.navigateHint")}
             </span>
-            <span>
-              <kbd className="rounded border bg-background px-1 py-0.5 text-[10px] font-mono">
-                ↵
-              </kbd>{" "}
+            <span className="inline-flex items-center gap-1.5">
+              <Kbd>↵</Kbd>
               {t("search.selectHint")}
             </span>
           </div>
-          <span>
-            <kbd className="rounded border bg-background px-1 py-0.5 text-[10px] font-mono">
-              esc
-            </kbd>{" "}
-            {t("common.cancel")}
+          <span className="inline-flex items-center gap-1.5">
+            <Kbd>esc</Kbd>
+            {t("common.close")}
           </span>
         </div>
       </DialogContent>
@@ -413,68 +502,4 @@ export function SpotlightSearch({
   );
 }
 
-/**
- * Clean trigger button for the header:
- * Renders `[ 🔍 搜索记录… ⌘K ]` (or active query)
- */
-export function SpotlightSearchTrigger({
-  onClick,
-  activeQuery,
-  onClear,
-  className,
-}: {
-  onClick: () => void;
-  activeQuery?: string;
-  onClear?: () => void;
-  className?: string;
-}) {
-  const { t } = useI18n();
-
-  if (activeQuery) {
-    return (
-      <div
-        className={cn(
-          "flex h-8.5 items-center gap-1.5 rounded-lg border border-primary/30 bg-primary/5 px-2.5 text-xs text-primary shadow-2xs",
-          className,
-        )}
-      >
-        <SearchIcon className="size-3.5 shrink-0" />
-        <span className="min-w-0 max-w-[120px] truncate font-medium">
-          {activeQuery}
-        </span>
-        {onClear && (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onClear();
-            }}
-            className="rounded p-0.5 hover:bg-primary/15 text-primary transition-colors cursor-pointer"
-            title={t("search.clear")}
-          >
-            <XIcon className="size-3" />
-          </button>
-        )}
-      </div>
-    );
-  }
-
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={cn(
-        "group flex h-8.5 w-[220px] sm:w-[260px] items-center justify-between rounded-lg border border-border/60 bg-muted/40 px-2.5 text-xs text-muted-foreground transition-all cursor-pointer hover:border-border hover:bg-accent/60 hover:text-foreground shadow-2xs",
-        className,
-      )}
-    >
-      <div className="flex items-center gap-2 min-w-0 truncate">
-        <SearchIcon className="size-3.5 shrink-0 text-muted-foreground group-hover:text-foreground" />
-        <span className="truncate">{t("search.triggerPlaceholder")}</span>
-      </div>
-      <kbd className="hidden sm:inline-flex h-4.5 select-none items-center gap-0.5 rounded border border-border/70 bg-background px-1.5 font-mono text-[10px] font-medium text-muted-foreground group-hover:text-foreground">
-        <span className="text-[11px]">⌘</span>K
-      </kbd>
-    </button>
-  );
-}
+export { SpotlightSearchTrigger } from "@/components/spotlight-search-trigger";

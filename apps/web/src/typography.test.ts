@@ -56,6 +56,12 @@ describe("app font stacks", () => {
     expect(ja).not.toMatch(/^"PingFang SC"/);
     expect(ko).not.toMatch(/^"PingFang SC"/);
   });
+
+  it("bridges Tone UI font tokens onto the app's 8-locale stacks", () => {
+    expect(css).toMatch(/--tone-font-sans:\s*var\(--font-sans\)/);
+    expect(css).toMatch(/--tone-font-display:\s*var\(--font-heading\)/);
+    expect(css).toMatch(/--tone-font-mono:\s*var\(--font-mono\)/);
+  });
 });
 
 /**
@@ -64,6 +70,7 @@ describe("app font stacks", () => {
  * variables rather than a hardcoded Han face (which is what painted Japanese
  * users' exported cards with Chinese glyphs).
  */
+/* tone-compliance-ignore:start */
 describe("share card font tiers", () => {
   it("exposes a serif tier that defers its Han faces to the script scope", () => {
     const serif = declaration("font-serif");
@@ -84,6 +91,7 @@ describe("share card font tiers", () => {
     expect(ja).not.toMatch(/^"Songti SC"/);
   });
 });
+/* tone-compliance-ignore:end */
 
 /**
  * The letter-spacing resets are the one pair of rules that must NOT live in
@@ -134,7 +142,18 @@ describe("micro text sizes", () => {
       m[2],
     ]),
   );
-  const TOO_SMALL = ["text-[10px]", "text-[11px]", "text-[0.65rem]"];
+  /* tone-compliance-ignore:start */
+  const TOO_SMALL = [
+    "text-[8px]",
+    "text-[8.5px]",
+    "text-[9px]",
+    "text-[10px]",
+    "text-[11px]",
+    "text-[0.6rem]",
+    "text-[0.65rem]",
+    "text-[0.7rem]",
+  ];
+  /* tone-compliance-ignore:end */
 
   /** Resolves `t(x.someKey)` by finding `someKey: "<i18n.key>"` assignments in
    *  the same file and looking those keys up in the catalog. This is the shape
@@ -195,7 +214,9 @@ describe("micro text sizes", () => {
         lines.forEach((line, i) => {
           const size = TOO_SMALL.find((s) => line.includes(s));
           if (!size) return;
-          if (/<kbd\b|font-mono/.test(line)) return;
+          // `font-mono` is no exemption: month and weekday labels were set in
+          // mono at 10px and still rendered Han ("1月", "一").
+          if (/<kbd\b/.test(line)) return;
           const end = tagEnd(lines, i);
           if (!end) return;
           // Children of this element: everything after the opening tag.
@@ -216,6 +237,11 @@ describe("micro text sizes", () => {
           for (const [, , memberName] of varForms) {
             keys.push(...valuesOfMemberKeys(memberName, source));
           }
+          // A key built at runtime (`t(\`status.${s}\`)`, `t(key)`) cannot be
+          // resolved statically, so it counts as translated text: the zh-CN
+          // value of almost every key is Han.
+          const dynamic = /\bt\(\s*(`|[A-Za-z_$][\w$]*\s*[),])/.test(children);
+          if (dynamic) keys.push("（动态 key）");
           const rendered = keys.filter((v) => v && HAN.test(v));
           if (rendered.length > 0) {
             offenders.push(
@@ -230,9 +256,8 @@ describe("micro text sizes", () => {
   });
 
   it("documents the 12px floor the check enforces", () => {
-    const style = readFileSync(new URL("./index.css", import.meta.url), "utf8");
     // Guards against someone "fixing" the offenders by shrinking text-xs.
-    expect(style).toMatch(/--text-xs:\s*0\.75rem|text-xs/);
+    expect(css).toMatch(/--text-xs:\s*0\.75rem|text-xs/);
   });
 });
 

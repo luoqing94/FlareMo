@@ -13,8 +13,15 @@
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
-import { memo, useMemo, useState } from "react";
+import { lazy, memo, Suspense, useMemo, useState } from "react";
 import { getHourlyActivity, getMemoStats, listMemos } from "@/api";
+import { LazyErrorBoundary } from "@/components/lazy-error-boundary";
+import {
+  SEGMENT_ACTIVE_CLASS,
+  SEGMENT_CLASS,
+  SEGMENT_TRACK_CLASS,
+} from "@/components/nav-item-styles";
+import { Button } from "@/components/ui/button";
 import { useI18n } from "@/i18n";
 import {
   addMonths,
@@ -27,31 +34,79 @@ import {
   todayKey,
   type WeekStart,
 } from "@/lib/calendar-date";
+import { queryKeys } from "@/lib/query-keys";
 import {
   ACTIVITY_WINDOW_DAYS,
   buildActivityCountMap,
   monthRangeOf,
   parseDayKey,
   shiftDayKey,
+  sumActivityCountsForDays,
   weekRangeOf,
   yearOf,
 } from "@/lib/time-horizon";
 import { cn } from "@/lib/utils";
-import { DayHorizonPureView } from "./time-horizon/day-horizon-view";
 import { MonthHorizonPureView } from "./time-horizon/month-horizon-view";
 import type {
   DisplayMode,
   FlareMoTimeHorizonProps,
   TimeHorizonTab,
 } from "./time-horizon/shared";
-import { WeekHorizonPureView } from "./time-horizon/week-horizon-view";
-import { YearHorizonPureView } from "./time-horizon/year-horizon-view";
+
+// Default tab is "month"; defer Year/Week/Day views until the user switches
+// tabs so 24-hour energy stream and 365-day cluster code stay off `/` first load.
+const YearHorizonPureView = lazy(() =>
+  import("./time-horizon/year-horizon-view").then((module) => ({
+    default: module.YearHorizonPureView,
+  })),
+);
+const WeekHorizonPureView = lazy(() =>
+  import("./time-horizon/week-horizon-view").then((module) => ({
+    default: module.WeekHorizonPureView,
+  })),
+);
+const DayHorizonPureView = lazy(() =>
+  import("./time-horizon/day-horizon-view").then((module) => ({
+    default: module.DayHorizonPureView,
+  })),
+);
 
 export type {
   DisplayMode,
   FlareMoTimeHorizonProps,
   TimeHorizonTab,
 } from "./time-horizon/shared";
+
+function ScopedActivityFallback({
+  count,
+  period,
+}: {
+  count: number;
+  period: string;
+}) {
+  const { t } = useI18n();
+  return (
+    <div className="flex min-h-[190px] flex-col items-center justify-center gap-2 px-4 py-5 text-center">
+      <p className="max-w-[15rem] text-sm leading-relaxed text-tone-ink-muted">
+        {t("explorer.hourlyScopeFallback", { count, period })}
+      </p>
+    </div>
+  );
+}
+
+function HorizonQueryError({ onRetry }: { onRetry: () => void }) {
+  const { t } = useI18n();
+  return (
+    <div className="flex min-h-[190px] flex-col items-center justify-center gap-2 px-4 py-5 text-center">
+      <p className="text-sm text-tone-ink-muted">
+        {t("list.errorDescription")}
+      </p>
+      <Button onClick={onRetry} size="sm" type="button" variant="outline">
+        {t("common.retry")}
+      </Button>
+    </div>
+  );
+}
 
 // ============================================================================
 // Root Component
@@ -80,6 +135,12 @@ export const FlareMoTimeHorizon = memo(function FlareMoTimeHorizon({
   const [currentWeekBase, setCurrentWeekBase] = useState<string>(today);
   const [currentYear, setCurrentYear] = useState<number>(yearOf(today));
   const [hoveredTip, setHoveredTip] = useState<string | null>(null);
+  const normalizedSpace = space ?? "all";
+  // The hourly endpoint and its counters are author-scoped. The month grid
+  // already falls back to the scoped daily stats when a space partition is
+  // active; day/week must do the same, or they would silently show another
+  // corpus.
+  const hourlyAvailable = normalizedSpace === "all";
 
   const weekStart: WeekStart = locale.startsWith("en") ? "sunday" : "monday";
   const tz = useMemo(() => new Date().getTimezoneOffset(), []);
@@ -102,7 +163,7 @@ export const FlareMoTimeHorizon = memo(function FlareMoTimeHorizon({
   // partial picture. Historical years render uniform "no records" colour
   // instead, which is at least honest while the request resolves.
   const yearStatsQuery = useQuery({
-    queryKey: ["memo-stats-year", space, timeZone, currentYear],
+    queryKey: queryKeys.memoStatsYear.forYear(space, timeZone, currentYear),
     queryFn: ({ signal }) =>
       getMemoStats(
         timeZone,
@@ -123,31 +184,43 @@ export const FlareMoTimeHorizon = memo(function FlareMoTimeHorizon({
 
   // Hourly query for Day view (24 hours)
   const dayHourlyQuery = useQuery({
-    queryKey: ["stats-hourly-day", selectedDay, tz],
+    queryKey: queryKeys.statsHourly.day(selectedDay, tz, normalizedSpace),
     queryFn: ({ signal }) =>
       getHourlyActivity({ date: selectedDay }, tz, signal),
     staleTime: 60_000,
-    enabled: tab === "day",
+    enabled: tab === "day" && hourlyAvailable,
   });
 
   // Memo query for Day view 15-minute fine-grained resolution (24 hours x 4 slots = 96 micro-slits)
   const dayMemosQuery = useQuery({
-    queryKey: ["memos-day-slots", selectedDay],
+    queryKey: queryKeys.memosDaySlots.forDay(selectedDay, normalizedSpace),
     queryFn: ({ signal }) =>
-      listMemos({ q: dayFilterQuery(selectedDay), page_size: 100 }, signal),
+      listMemos(
+        {
+          q: dayFilterQuery(selectedDay),
+          page_size: 100,
+          space: normalizedSpace,
+        },
+        signal,
+      ),
     staleTime: 30_000,
-    enabled: tab === "day",
+    enabled: tab === "day" && hourlyAvailable,
   });
 
   // Month range calculations for hourly query (1st to last of current month)
   const { from: monthFrom, to: monthTo } = monthRangeOf(currentMonthKey);
 
   const monthHourlyQuery = useQuery({
-    queryKey: ["stats-hourly-month", monthFrom, monthTo, tz],
+    queryKey: queryKeys.statsHourly.month(
+      monthFrom,
+      monthTo,
+      tz,
+      normalizedSpace,
+    ),
     queryFn: ({ signal }) =>
       getHourlyActivity({ from: monthFrom, to: monthTo }, tz, signal),
     staleTime: 60_000,
-    enabled: tab === "month",
+    enabled: tab === "month" && hourlyAvailable,
   });
 
   // Week range calculations (7 days x 24 hours)
@@ -156,13 +229,25 @@ export const FlareMoTimeHorizon = memo(function FlareMoTimeHorizon({
     [currentWeekBase, weekStart],
   );
   const { from: weekFrom, to: weekTo } = weekRangeOf(weekDays, today);
+  const scopedRangeCount = useMemo(() => {
+    if (tab === "week") {
+      return sumActivityCountsForDays(
+        notesCountMap,
+        weekDays.map((day) => day.key),
+      );
+    }
+    if (tab === "day") {
+      return sumActivityCountsForDays(notesCountMap, [selectedDay]);
+    }
+    return 0;
+  }, [tab, notesCountMap, weekDays, selectedDay]);
 
   const weekHourlyQuery = useQuery({
-    queryKey: ["stats-hourly-week", weekFrom, weekTo, tz],
+    queryKey: queryKeys.statsHourly.week(weekFrom, weekTo, tz, normalizedSpace),
     queryFn: ({ signal }) =>
       getHourlyActivity({ from: weekFrom, to: weekTo }, tz, signal),
     staleTime: 60_000,
-    enabled: tab === "week",
+    enabled: tab === "week" && hourlyAvailable,
   });
 
   const handleSelectDay = (day: string) => {
@@ -264,11 +349,11 @@ export const FlareMoTimeHorizon = memo(function FlareMoTimeHorizon({
     <div className={cn("flex flex-col gap-1.5", className)}>
       {/* ── Top Bar: 4 Tabs + Quick Today Jump ────────────────────────────── */}
       <div className="flex items-center justify-between px-0.5">
-        <div
-          aria-label={t("explorer.timeViewLabel")}
-          className="flex items-center gap-0.5 rounded-lg border border-border/60 bg-muted/40 p-0.5 dark:border-border/40 dark:bg-muted/30"
-          role="tablist"
-        >
+        {/* Toggle buttons, not a tablist: the four options own no `tabpanel` —
+            they swap which calendar body renders — so `role="tab"` promised a
+            panel association that did not exist. `aria-pressed` says the same
+            thing on a real button without inventing the relationship. */}
+        <div className={SEGMENT_TRACK_CLASS}>
           {(
             [
               ["year", t("explorer.tab.year")],
@@ -278,15 +363,14 @@ export const FlareMoTimeHorizon = memo(function FlareMoTimeHorizon({
             ] as const
           ).map(([id, label]) => (
             <button
-              aria-selected={tab === id}
+              aria-label={`${t("explorer.timeViewLabel")}: ${label}`}
+              aria-pressed={tab === id}
               className={cn(
-                "min-w-[30px] rounded px-2 py-0.5 text-xs font-medium tabular-nums transition-colors cursor-pointer",
-                tab === id
-                  ? "bg-background text-foreground shadow-2xs font-semibold"
-                  : "text-muted-foreground hover:text-foreground",
+                SEGMENT_CLASS,
+                "min-w-[34px] justify-center",
+                tab === id && SEGMENT_ACTIVE_CLASS,
               )}
               key={id}
-              role="tab"
               type="button"
               onClick={() => setTab(id)}
             >
@@ -297,124 +381,189 @@ export const FlareMoTimeHorizon = memo(function FlareMoTimeHorizon({
 
         {/* Quick Return to Today when navigated away */}
         {isAwayFromToday ? (
-          <button
+          <Button
             aria-label={t("explorer.backToToday")}
-            className="rounded-md border border-border/60 bg-background/80 px-2 py-0.5 text-xs font-medium text-foreground/80 shadow-2xs transition-colors hover:border-brand-500/50 hover:bg-background hover:text-brand-600 dark:border-border/40 dark:bg-muted/30 dark:hover:text-brand-400 cursor-pointer"
-            type="button"
+            className="relative [@media(any-pointer:coarse)]:after:absolute [@media(any-pointer:coarse)]:after:-inset-2.5"
             onClick={handleJumpToday}
+            size="xs"
+            type="button"
+            variant="outline"
           >
             {t("explorer.today")}
-          </button>
+          </Button>
         ) : null}
       </div>
 
       {/* ── Range Navigator ────────────────────────────────────────────────── */}
       <div className="flex items-center justify-between px-1">
-        <button
+        <Button
           aria-label={t("explorer.previousPeriod")}
-          className="rounded p-1 text-foreground/70 hover:bg-muted hover:text-foreground transition-colors cursor-pointer"
-          type="button"
+          className="relative text-tone-ink-muted rtl:rotate-180 [@media(any-pointer:coarse)]:after:absolute [@media(any-pointer:coarse)]:after:-inset-2.5"
           onClick={handlePrev}
-        >
-          <ChevronLeftIcon className="size-3.5" />
-        </button>
-        <span className="text-xs font-semibold text-foreground">
-          {rangeTitle}
-        </span>
-        <button
-          aria-label={t("explorer.nextPeriod")}
-          className="rounded p-1 text-foreground/70 hover:bg-muted hover:text-foreground transition-colors cursor-pointer"
+          size="icon-xs"
           type="button"
-          onClick={handleNext}
+          variant="ghost"
         >
-          <ChevronRightIcon className="size-3.5" />
-        </button>
+          <ChevronLeftIcon />
+        </Button>
+        {/* Hovering a day or month replaces the title with its detail, so the
+            card needs no reserved tip row underneath. */}
+        <span
+          className={cn(
+            "tone-tabular min-w-0 truncate px-1 text-center text-xs",
+            hoveredTip
+              ? "font-normal text-tone-ink-muted"
+              : "font-semibold text-tone-ink",
+          )}
+        >
+          {hoveredTip ?? rangeTitle}
+        </span>
+        <Button
+          aria-label={t("explorer.nextPeriod")}
+          className="relative text-tone-ink-muted rtl:rotate-180 [@media(any-pointer:coarse)]:after:absolute [@media(any-pointer:coarse)]:after:-inset-2.5"
+          onClick={handleNext}
+          size="icon-xs"
+          type="button"
+          variant="ghost"
+        >
+          <ChevronRightIcon />
+        </Button>
       </div>
 
-      {/* ── Unified High-Impact Canvas Container (~240px Tall) ─────────────── */}
+      {/* ── Unified Canvas Container ──────────────────────────────────────── */}
       <div
-        className="relative flex min-h-[238px] flex-col justify-center rounded-xl border border-border/70 bg-muted/30 p-2.5 shadow-2xs dark:border-border/50 dark:bg-muted/20 overflow-hidden"
+        className="tone-surface relative flex min-h-[210px] flex-col overflow-hidden rounded-[var(--tone-radius-lg)] border border-tone-border bg-tone-card p-2 shadow-[var(--tone-shadow-xs)]"
         data-testid="activity-heatmap"
       >
-        <div
-          key={tab}
-          className={cn(
-            "w-full transition-all",
-            tab === "day"
-              ? "animate-horizon-flip"
-              : tab === "week"
-                ? "animate-horizon-zoom"
-                : tab === "month"
-                  ? "animate-horizon-zoom"
-                  : "animate-horizon-flip",
-          )}
-        >
+        <div className="w-full">
           {/* YEAR VIEW: 365 Days across 12 Month Dot Clusters */}
-          {tab === "year" && (
-            <YearHorizonPureView
-              activity={yearActivity}
-              displayMode={displayMode}
-              today={today}
-              weekStart={weekStart}
-              year={currentYear}
-              onDrillToMonth={drillToMonth}
-              onHoverTip={setHoveredTip}
-            />
-          )}
+          {tab === "year" &&
+            (yearStatsQuery.isError ? (
+              <HorizonQueryError
+                onRetry={() => void yearStatsQuery.refetch()}
+              />
+            ) : (
+              <LazyErrorBoundary
+                key={tab}
+                renderFallback={(retry) => (
+                  <HorizonQueryError onRetry={retry} />
+                )}
+              >
+                <Suspense fallback={<div className="min-h-[190px]" />}>
+                  <YearHorizonPureView
+                    activity={yearActivity}
+                    displayMode={displayMode}
+                    today={today}
+                    weekStart={weekStart}
+                    year={currentYear}
+                    onDrillToMonth={drillToMonth}
+                    onHoverTip={setHoveredTip}
+                  />
+                </Suspense>
+              </LazyErrorBoundary>
+            ))}
 
           {/* MONTH VIEW: 7 Columns x 5~6 Rows of Solid Cohesive Heatmap Tiles */}
-          {tab === "month" && (
-            <MonthHorizonPureView
-              displayMode={displayMode}
-              hourlyData={monthHourlyQuery.data?.hours ?? []}
-              hoveredDate={hoveredDate}
-              isLoading={monthHourlyQuery.isLoading}
-              locale={locale}
-              monthKey={currentMonthKey}
-              notesCountMap={notesCountMap}
-              preferHourlyHeat={space === undefined || space === "all"}
-              selectedDay={selectedDay}
-              today={today}
-              weekStart={weekStart}
-              onDrillToWeek={drillToWeek}
-              onHoverDate={onHoverDate}
-              onHoverTip={setHoveredTip}
+          {tab === "month" &&
+            (hourlyAvailable && monthHourlyQuery.isError ? (
+              <HorizonQueryError
+                onRetry={() => void monthHourlyQuery.refetch()}
+              />
+            ) : (
+              <MonthHorizonPureView
+                displayMode={displayMode}
+                hourlyData={
+                  hourlyAvailable ? (monthHourlyQuery.data?.hours ?? []) : []
+                }
+                hoveredDate={hoveredDate}
+                isLoading={hourlyAvailable && monthHourlyQuery.isLoading}
+                locale={locale}
+                monthKey={currentMonthKey}
+                notesCountMap={notesCountMap}
+                preferHourlyHeat={hourlyAvailable}
+                selectedDay={selectedDay}
+                today={today}
+                weekStart={weekStart}
+                onDrillToWeek={drillToWeek}
+                onHoverDate={onHoverDate}
+                onHoverTip={setHoveredTip}
+              />
+            ))}
+
+          {/* Scoped spaces have no hourly endpoint partition: show the
+              scoped daily total rather than the author-scoped hourly grid. */}
+          {(tab === "week" || tab === "day") && !hourlyAvailable && (
+            <ScopedActivityFallback
+              count={scopedRangeCount}
+              period={t(
+                tab === "week" ? "explorer.tab.week" : "explorer.tab.day",
+              )}
             />
           )}
 
           {/* WEEK VIEW: 7 Days x 24 Hours Micro-Stream (168 Squares) */}
-          {tab === "week" && (
-            <WeekHorizonPureView
-              days={weekDays}
-              displayMode={displayMode}
-              hourlyData={weekHourlyQuery.data?.hours ?? []}
-              isLoading={weekHourlyQuery.isLoading}
-              selectedDay={selectedDay}
-              today={today}
-              onDrillToDay={drillToDay}
-              onHoverTip={setHoveredTip}
-            />
-          )}
+          {tab === "week" &&
+            hourlyAvailable &&
+            (weekHourlyQuery.isError ? (
+              <HorizonQueryError
+                onRetry={() => void weekHourlyQuery.refetch()}
+              />
+            ) : (
+              <LazyErrorBoundary
+                key={tab}
+                renderFallback={(retry) => (
+                  <HorizonQueryError onRetry={retry} />
+                )}
+              >
+                <Suspense fallback={<div className="min-h-[190px]" />}>
+                  <WeekHorizonPureView
+                    days={weekDays}
+                    displayMode={displayMode}
+                    hourlyData={weekHourlyQuery.data?.hours ?? []}
+                    isLoading={weekHourlyQuery.isLoading}
+                    selectedDay={selectedDay}
+                    today={today}
+                    onDrillToDay={drillToDay}
+                    onHoverTip={setHoveredTip}
+                  />
+                </Suspense>
+              </LazyErrorBoundary>
+            ))}
 
           {/* DAY VIEW: 24-Hour Panoramic Energy Spectrum (Time Stream) */}
-          {tab === "day" && (
-            <DayHorizonPureView
-              displayMode={displayMode}
-              hourlyData={dayHourlyQuery.data?.hours ?? []}
-              isLoading={dayHourlyQuery.isLoading || dayMemosQuery.isLoading}
-              memos={dayMemosQuery.data?.memos ?? []}
-              selectedDay={selectedDay}
-              today={today}
-              onHoverTip={setHoveredTip}
-              onJumpToTimeline={jumpToTimeline}
-            />
-          )}
+          {tab === "day" &&
+            hourlyAvailable &&
+            (dayHourlyQuery.isError || dayMemosQuery.isError ? (
+              <HorizonQueryError
+                onRetry={() => {
+                  if (dayHourlyQuery.isError) void dayHourlyQuery.refetch();
+                  if (dayMemosQuery.isError) void dayMemosQuery.refetch();
+                }}
+              />
+            ) : (
+              <LazyErrorBoundary
+                key={tab}
+                renderFallback={(retry) => (
+                  <HorizonQueryError onRetry={retry} />
+                )}
+              >
+                <Suspense fallback={<div className="min-h-[190px]" />}>
+                  <DayHorizonPureView
+                    displayMode={displayMode}
+                    hourlyData={dayHourlyQuery.data?.hours ?? []}
+                    isLoading={
+                      dayHourlyQuery.isLoading || dayMemosQuery.isLoading
+                    }
+                    memos={dayMemosQuery.data?.memos ?? []}
+                    selectedDay={selectedDay}
+                    today={today}
+                    onHoverTip={setHoveredTip}
+                    onJumpToTimeline={jumpToTimeline}
+                  />
+                </Suspense>
+              </LazyErrorBoundary>
+            ))}
         </div>
-      </div>
-
-      {/* ── Bottom Single-Line Micro Tooltip (Hover Details Only) ────────── */}
-      <div className="flex h-4 items-center justify-between px-1 text-[11px] text-muted-foreground select-none">
-        <span className="truncate">{hoveredTip ?? ""}</span>
       </div>
     </div>
   );

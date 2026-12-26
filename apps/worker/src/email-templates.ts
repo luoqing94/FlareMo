@@ -53,7 +53,7 @@ export function pickEmailLocale(
       return { tag: (tag ?? "").trim().toLowerCase(), quality };
     })
     .filter((c) => c.tag && c.quality > 0)
-    .sort((a, b) => b.quality - a.quality);
+    .toSorted((a, b) => b.quality - a.quality);
   for (const { tag } of candidates) {
     const direct = SUPPORTED.find((l) => l.toLowerCase() === tag);
     if (direct) return direct;
@@ -72,6 +72,20 @@ type OneEmailCopy = {
   ignore: string;
 };
 
+type RawTestEmailCopy = {
+  subject: string;
+  heading: string;
+  body: string;
+};
+
+type TestEmailCopy = RawTestEmailCopy & {
+  text: string;
+};
+
+type RawEmailCopy = Omit<EmailCopy, "testEmail"> & {
+  testEmail: RawTestEmailCopy;
+};
+
 export type EmailCopy = {
   /** "Or paste this link: {url}" */
   pasteLink: string;
@@ -80,9 +94,10 @@ export type EmailCopy = {
   verifyEmail: OneEmailCopy;
   resetPassword: OneEmailCopy;
   changeEmail: OneEmailCopy;
+  testEmail: TestEmailCopy;
 };
 
-const COPY: Record<EmailLocale, EmailCopy> = {
+const COPY: Record<EmailLocale, RawEmailCopy> = {
   "zh-CN": {
     pasteLink: "或复制粘贴此链接：{url}",
     expiresHours: "此链接将在 {hours} 小时后失效。",
@@ -106,6 +121,11 @@ const COPY: Record<EmailLocale, EmailCopy> = {
       body: "有请求要将此地址设为你的 FlareMo 登录邮箱。确认后更改才会生效。",
       button: "确认新邮箱",
       ignore: "确认之前现有邮箱继续可用。如果这不是你的操作，请忽略此邮件。",
+    },
+    testEmail: {
+      subject: "FlareMo 邮件配置测试成功",
+      heading: "邮件配置测试成功",
+      body: "这封邮件确认当前实例的交易邮件配置可用。",
     },
   },
   "en-US": {
@@ -134,6 +154,11 @@ const COPY: Record<EmailLocale, EmailCopy> = {
       ignore:
         "Your current email keeps working until you confirm. If this was not you, ignore this email.",
     },
+    testEmail: {
+      subject: "FlareMo email configuration test",
+      heading: "Email configuration works",
+      body: "This email confirms that transactional email delivery is configured for this instance.",
+    },
   },
   ja: {
     pasteLink: "またはこのリンクを貼り付けてください：{url}",
@@ -160,6 +185,11 @@ const COPY: Record<EmailLocale, EmailCopy> = {
       button: "新しいメールを確認",
       ignore:
         "確認するまで現在のメールは引き続き使えます。心当たりがない場合はこのメールを無視してください。",
+    },
+    testEmail: {
+      subject: "FlareMo メール設定テスト成功",
+      heading: "メール設定は正常です",
+      body: "このメールは、現在のインスタンスのトランザクションメール設定が正常に動作していることを確認します。",
     },
   },
   fr: {
@@ -189,6 +219,11 @@ const COPY: Record<EmailLocale, EmailCopy> = {
       ignore:
         "Votre e-mail actuel reste valable jusqu'à la confirmation. Si ce n'était pas vous, ignorez cet e-mail.",
     },
+    testEmail: {
+      subject: "Test de configuration e-mail FlareMo",
+      heading: "Configuration e-mail valide",
+      body: "Cet e-mail confirme que l'envoi transactionnel est correctement configuré pour cette instance.",
+    },
   },
   es: {
     pasteLink: "O pega este enlace: {url}",
@@ -215,6 +250,11 @@ const COPY: Record<EmailLocale, EmailCopy> = {
       button: "Confirmar el correo nuevo",
       ignore:
         "Tu correo actual sigue funcionando hasta que confirmes. Si no fuiste tú, ignora este correo.",
+    },
+    testEmail: {
+      subject: "Prueba de configuración de correo de FlareMo",
+      heading: "La configuración de correo funciona",
+      body: "Este correo confirma que el envío transaccional está configurado correctamente en esta instancia.",
     },
   },
   ko: {
@@ -243,6 +283,11 @@ const COPY: Record<EmailLocale, EmailCopy> = {
       ignore:
         "확인하기 전까지는 현재 이메일을 계속 사용할 수 있습니다. 본인이 하신 요청이 아니라면 이 메일을 무시하세요.",
     },
+    testEmail: {
+      subject: "FlareMo 이메일 설정 테스트 성공",
+      heading: "이메일 설정이 정상입니다",
+      body: "이 메일은 현재 인스턴스의 트랜잭션 이메일 설정이 정상 작동함을 확인합니다.",
+    },
   },
   ru: {
     pasteLink: "Или вставьте эту ссылку: {url}",
@@ -270,6 +315,11 @@ const COPY: Record<EmailLocale, EmailCopy> = {
       ignore:
         "Текущая почта работает до подтверждения. Если это были не вы, игнорируйте письмо.",
     },
+    testEmail: {
+      subject: "Тест настроек почты FlareMo",
+      heading: "Настройки почты работают",
+      body: "Это письмо подтверждает, что отправка транзакционных писем работает для этого экземпляра.",
+    },
   },
   ar: {
     pasteLink: "أو الصق هذا الرابط: {url}",
@@ -296,11 +346,23 @@ const COPY: Record<EmailLocale, EmailCopy> = {
       ignore:
         "يبقى بريدك الحالي صالحًا حتى التأكيد. إن لم يكن هذا طلبك، تجاهل الرسالة.",
     },
+    testEmail: {
+      subject: "اختبار إعدادات البريد في FlareMo",
+      heading: "إعدادات البريد تعمل بنجاح",
+      body: "تؤكد هذه الرسالة أن إرسال رسائل البريد يعمل لهذا المثيل.",
+    },
   },
 };
 
 export function emailCopy(locale: EmailLocale): EmailCopy {
-  return COPY[locale];
+  const raw = COPY[locale];
+  return {
+    ...raw,
+    testEmail: {
+      ...raw.testEmail,
+      text: `${raw.testEmail.subject}: ${raw.testEmail.body}`,
+    },
+  };
 }
 
 export function interpolate(

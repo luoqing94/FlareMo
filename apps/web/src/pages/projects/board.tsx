@@ -2,6 +2,8 @@ import {
   closestCenter,
   DndContext,
   type DragEndEvent,
+  DragOverlay,
+  type DragStartEvent,
   KeyboardSensor,
   PointerSensor,
   TouchSensor,
@@ -16,18 +18,17 @@ import {
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import { useQueryClient } from "@tanstack/react-query";
-import { PlusIcon } from "lucide-react";
-import { useMemo } from "react";
+import { ListChecksIcon } from "lucide-react";
+import { type ReactNode, useMemo, useState } from "react";
 import { toast } from "sonner";
 import type { Project, Task, TaskStatus } from "@/api";
 import { reorderTasks, updateTask } from "@/api";
 import { QueryErrorState } from "@/components/query-error-state";
-import { Button } from "@/components/ui/button";
 import {
   Empty,
-  EmptyContent,
   EmptyDescription,
   EmptyHeader,
+  EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -41,7 +42,6 @@ import { SortableTaskCard, StatusIcon, TaskCard } from "./task-card";
 
 export function Board({
   hasError,
-  hasProjects,
   isRetrying,
   loading,
   onRetry,
@@ -49,11 +49,9 @@ export function Board({
   selectedProject,
   tasks,
   onMutated,
-  onCreateProject,
-  onCreateTask,
+  emptyState,
 }: {
   hasError: boolean;
-  hasProjects: boolean;
   isRetrying: boolean;
   loading: boolean;
   onRetry: () => void;
@@ -61,17 +59,19 @@ export function Board({
   selectedProject: Project | null;
   tasks: Task[];
   onMutated: () => void;
-  onCreateProject: () => void;
-  onCreateTask: () => void;
+  /** A smart view's own empty copy; the quick-add line above is its CTA. */
+  emptyState?: { title: string; description: string; icon?: ReactNode };
 }) {
   const { t } = useI18n();
 
   if (loading) {
     return (
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-        <Skeleton className="h-40 w-full" />
-        <Skeleton className="h-40 w-full" />
-        <Skeleton className="h-40 w-full" />
+      <div className="@container">
+        <div className="grid grid-cols-1 gap-3 @min-[380px]:grid-cols-2 @min-[620px]:grid-cols-3">
+          <Skeleton className="h-40 w-full rounded-[var(--tone-radius-lg)]" />
+          <Skeleton className="h-40 w-full rounded-[var(--tone-radius-lg)]" />
+          <Skeleton className="h-40 w-full rounded-[var(--tone-radius-lg)]" />
+        </div>
       </div>
     );
   }
@@ -79,38 +79,37 @@ export function Board({
   if (hasError) {
     return (
       <QueryErrorState
-        className="min-h-56"
+        className="min-h-56 border border-tone-border text-tone-ink-muted"
         isRetrying={isRetrying}
         onRetry={onRetry}
       />
     );
   }
 
-  if (tasks.length === 0 && !hasProjects) {
+  if (tasks.length === 0 && emptyState) {
     return (
-      <Empty className="min-h-56 border">
+      <Empty className="min-h-56 bg-transparent">
         <EmptyHeader>
-          <EmptyTitle>{t("projects.emptyTitle")}</EmptyTitle>
-          <EmptyDescription>{t("projects.emptyDescription")}</EmptyDescription>
+          <EmptyMedia variant="icon">
+            {emptyState.icon ?? <ListChecksIcon />}
+          </EmptyMedia>
+          <EmptyTitle>{emptyState.title}</EmptyTitle>
+          <EmptyDescription>{emptyState.description}</EmptyDescription>
         </EmptyHeader>
-        <EmptyContent className="flex items-center gap-2">
-          <Button size="sm" onClick={onCreateProject}>
-            <PlusIcon data-icon="inline-start" />
-            {t("projects.newProject")}
-          </Button>
-          <Button size="sm" variant="ghost" onClick={onCreateTask}>
-            {t("projects.newTask")}
-          </Button>
-        </EmptyContent>
       </Empty>
     );
   }
 
+  // The quick-add row sits right above the board, so empty states only
+  // explain; they do not repeat the create buttons.
   if (tasks.length === 0) {
     const inProject = Boolean(selectedProject);
     return (
-      <Empty className="min-h-56 border">
+      <Empty className="min-h-56 bg-transparent">
         <EmptyHeader>
+          <EmptyMedia variant="icon">
+            <ListChecksIcon />
+          </EmptyMedia>
           <EmptyTitle>
             {inProject
               ? t("projects.tasksEmptyTitle")
@@ -122,12 +121,6 @@ export function Board({
               : t("projects.allTasksEmptyDescription")}
           </EmptyDescription>
         </EmptyHeader>
-        <EmptyContent>
-          <Button size="sm" variant="outline" onClick={onCreateTask}>
-            <PlusIcon data-icon="inline-start" />
-            {t("projects.newTask")}
-          </Button>
-        </EmptyContent>
       </Empty>
     );
   }
@@ -160,6 +153,7 @@ function TaskBoard({
   const { t } = useI18n();
   const queryClient = useQueryClient();
   const interactive = Boolean(selectedProject);
+  const [activeId, setActiveId] = useState<string | null>(null);
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
     useSensor(TouchSensor, {
@@ -246,12 +240,15 @@ function TaskBoard({
     nextTasks: Task[],
     statusUpdate: { id: string; status: TaskStatus } | null,
   ) => {
+    await queryClient.cancelQueries({ queryKey: queryKeys.tasks.all });
     applyBoardChange(nextTasks);
+    let statusCommitted = false;
     try {
       if (statusUpdate) {
         await updateTask(stripResourceName(statusUpdate.id, "tasks"), {
           status: statusUpdate.status,
         });
+        statusCommitted = true;
       }
       if (selectedProject) {
         await reorderTasks(
@@ -261,13 +258,24 @@ function TaskBoard({
       }
       onMutated();
     } catch (error) {
-      rollbackBoard();
+      // Do not falsely snap a task back to its old column if its status write
+      // already succeeded and only the reorder request failed.
+      if (!statusCommitted) rollbackBoard();
       onMutated();
       toast.error(errorMessage(error, t("toast.taskUpdateFailed")));
     }
   };
 
+  const onDragStart = (event: DragStartEvent) => {
+    setActiveId(String(event.active.id));
+  };
+
+  const onDragCancel = () => {
+    setActiveId(null);
+  };
+
   const onDragEnd = (event: DragEndEvent) => {
+    setActiveId(null);
     const { active, over } = event;
     if (!over || active.id === over.id) return;
     const activeTask = tasksById.get(String(active.id));
@@ -303,7 +311,7 @@ function TaskBoard({
     // drop target is the (possibly empty) column itself.
     let nextTarget: Task[];
     if (!overTask) {
-      nextTarget = [{ ...activeTask, status: targetStatus }, ...targetColumn];
+      nextTarget = [...targetColumn, { ...activeTask, status: targetStatus }];
     } else {
       const overIndex = targetColumn.findIndex((task) => task.id === overId);
       nextTarget = [
@@ -319,25 +327,49 @@ function TaskBoard({
     });
   };
 
+  const activeTask = activeId ? (tasksById.get(activeId) ?? null) : null;
+
   return (
     <DndContext
       collisionDetection={closestCenter}
       sensors={sensors}
+      onDragCancel={onDragCancel}
       onDragEnd={onDragEnd}
+      onDragStart={onDragStart}
     >
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-        {STATUS_COLUMNS.map((status) => (
-          <TaskColumn
-            interactive={interactive}
-            key={status}
-            projectById={projectById}
-            selectedProjectId={selectedProject?.id ?? null}
-            status={status}
-            tasks={tasks.filter((task) => task.status === status)}
-            onMutated={onMutated}
-          />
-        ))}
+      {/* Column count follows the space the board actually gets, not the
+          viewport: the sidebar eats 312px, so a 1024px window leaves 416px
+          for three columns (130px each, titles breaking every word). */}
+      <div className="@container">
+        <div className="grid grid-cols-1 gap-3 @min-[380px]:grid-cols-2 @min-[620px]:grid-cols-3">
+          {STATUS_COLUMNS.map((status) => (
+            <TaskColumn
+              interactive={interactive}
+              key={status}
+              projectById={projectById}
+              selectedProjectId={selectedProject?.id ?? null}
+              status={status}
+              tasks={tasks.filter((task) => task.status === status)}
+              onMutated={onMutated}
+            />
+          ))}
+        </div>
       </div>
+      <DragOverlay>
+        {activeTask ? (
+          <div className="rounded-[var(--tone-radius-lg)] shadow-[var(--tone-shadow-popover)]">
+            <TaskCard
+              projectName={
+                selectedProject
+                  ? null
+                  : (projectById.get(activeTask.project_id ?? "")?.name ?? null)
+              }
+              task={activeTask}
+              onMutated={onMutated}
+            />
+          </div>
+        ) : null}
+      </DragOverlay>
     </DndContext>
   );
 }
@@ -367,15 +399,17 @@ function TaskColumn({
     <div className="flex flex-col gap-2">
       <div className="flex items-center gap-2 px-1">
         <StatusIcon status={status} />
-        <span className="text-sm font-medium">
+        <span className="text-sm font-medium text-tone-ink">
           {t(`projects.status.${status}`)}
         </span>
-        <span className="text-xs text-muted-foreground">{tasks.length}</span>
+        <span className="tone-tabular text-xs text-tone-ink-muted">
+          {tasks.length}
+        </span>
       </div>
       <div
         className={cn(
-          "flex min-h-16 flex-col gap-2 rounded-lg motion-safe:transition-colors motion-safe:duration-150",
-          interactive && isOver && "bg-muted/40",
+          "flex min-h-16 flex-col gap-2 rounded-[var(--tone-radius-md)] motion-safe:transition-colors motion-safe:duration-150",
+          interactive && isOver && "bg-tone-hover",
         )}
         ref={setNodeRef}
       >

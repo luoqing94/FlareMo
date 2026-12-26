@@ -1,21 +1,17 @@
 import {
   FileUpIcon,
-  Loader2Icon,
   PackageIcon,
   RefreshCwIcon,
   StoreIcon,
 } from "lucide-react";
 import { useRef } from "react";
 import type { PluginStoreEntry } from "@/api";
+import { QueryErrorState } from "@/components/query-error-state";
+import { SettingsSectionGroup } from "@/components/settings-section";
+import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+import { Spinner } from "@/components/ui/spinner";
 import { useI18n } from "@/i18n";
 import { localized } from "./plugin-row";
 import type { PluginSettingsState } from "./use-plugin-settings";
@@ -56,20 +52,20 @@ export function PluginStoreCard({
     const updating = entry.installedVersion !== null;
     return (
       <Button
+        className="w-full"
         disabled={busy}
+        loading={
+          installMutation.isPending &&
+          installMutation.variables?.id === entry.id
+        }
         size="sm"
         type="button"
-        variant={updating ? "outline" : "default"}
+        variant="outline"
         onClick={() =>
           installMutation.mutate({ id: entry.id, sourceId: entry.sourceId })
         }
       >
-        {installMutation.isPending &&
-        installMutation.variables?.id === entry.id ? (
-          <Loader2Icon className="animate-spin" data-icon="inline-start" />
-        ) : (
-          <PackageIcon data-icon="inline-start" />
-        )}
+        <PackageIcon data-icon="inline-start" />
         {updating
           ? t("admin.plugins.updateTo", { version: entry.version })
           : t("admin.plugins.install")}
@@ -78,155 +74,162 @@ export function PluginStoreCard({
   };
 
   return (
-    <Card>
-      <CardHeader className="flex flex-row items-center justify-between">
-        <div className="flex flex-col gap-1">
-          <CardTitle>{t("admin.plugins.store")}</CardTitle>
-          <CardDescription>
-            {t("admin.plugins.storeDescription")}
-          </CardDescription>
-        </div>
-        <div className="flex items-center gap-2">
-          <input
-            accept=".zip,application/zip"
-            className="hidden"
-            ref={uploadInputRef}
-            type="file"
-            onChange={handleUpload}
-          />
-          <Button
-            disabled={busy}
-            size="sm"
-            type="button"
-            variant="outline"
-            onClick={() => uploadInputRef.current?.click()}
-          >
-            {uploadMutation.isPending ? (
-              <Loader2Icon className="animate-spin" data-icon="inline-start" />
-            ) : (
-              <FileUpIcon data-icon="inline-start" />
-            )}
-            {t("admin.plugins.upload")}
-          </Button>
-          <Button
-            aria-label={t("admin.plugins.refresh")}
-            disabled={storeQuery.isFetching}
-            size="icon-sm"
-            type="button"
-            variant="ghost"
-            onClick={() => void storeQuery.refetch()}
-          >
-            <RefreshCwIcon
-              className={storeQuery.isFetching ? "animate-spin" : undefined}
+    <SettingsSectionGroup
+      footer={t("admin.plugins.storeDescription")}
+      title={
+        <div className="flex items-center justify-between gap-3">
+          <span>{t("admin.plugins.store")}</span>
+          <div className="flex items-center gap-1">
+            <input
+              accept=".zip,application/zip"
+              className="hidden"
+              ref={uploadInputRef}
+              type="file"
+              onChange={handleUpload}
             />
-          </Button>
+            <Button
+              disabled={busy}
+              loading={uploadMutation.isPending}
+              size="sm"
+              type="button"
+              variant="outline"
+              onClick={() => uploadInputRef.current?.click()}
+            >
+              <FileUpIcon data-icon="inline-start" />
+              {t("admin.plugins.upload")}
+            </Button>
+            <Button
+              aria-label={t("admin.plugins.refresh")}
+              disabled={storeQuery.isFetching}
+              size="icon-sm"
+              type="button"
+              variant="ghost"
+              onClick={() => void storeQuery.refetch()}
+            >
+              <RefreshCwIcon
+                className={
+                  storeQuery.isFetching ? "motion-safe:animate-spin" : undefined
+                }
+              />
+            </Button>
+          </div>
         </div>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-4">
-        {uploadError && (
-          <p className="rounded-lg border border-destructive/30 bg-destructive/8 px-3 py-2 text-sm text-destructive">
-            {uploadError}
-          </p>
-        )}
-        <div className="flex flex-wrap items-center gap-2">
-          <StoreIcon className="size-4 shrink-0 text-muted-foreground" />
+      }
+    >
+      {uploadError && (
+        <div className="p-3.5">
+          <Alert variant="destructive">{uploadError}</Alert>
+        </div>
+      )}
+      {(storeQuery.data?.sources ?? []).length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 px-3.5 py-2.5">
+          <StoreIcon className="size-4 shrink-0 text-tone-ink-muted" />
           {(storeQuery.data?.sources ?? []).map((source) => (
             <Badge
+              className="max-w-full truncate"
               key={source.id}
-              title={source.url}
+              title={
+                source.error ? `${source.name}: ${source.error}` : source.url
+              }
               variant={source.error ? "destructive" : "secondary"}
             >
-              {source.name}
-              {source.error ? ` · ${source.error}` : ""}
+              <span className="truncate">
+                {source.name}
+                {source.error ? ` · ${source.error}` : ""}
+              </span>
             </Badge>
           ))}
         </div>
-        {storeQuery.isPending && (
-          <div className="flex items-center gap-2 text-sm text-muted-foreground">
-            <Loader2Icon className="size-4 animate-spin" />
-            {t("admin.plugins.loading")}
-          </div>
-        )}
-        {storeQuery.isError && (
-          <p className="text-sm text-muted-foreground">
-            {t("admin.plugins.storeUnavailable")}
-          </p>
-        )}
-        {storeEntries.map((entry) => (
-          <div
-            className="flex items-center justify-between gap-3 rounded-lg border px-3 py-2.5"
-            key={`${entry.sourceId}:${entry.id}`}
-          >
-            <div className="flex min-w-0 items-center gap-3">
-              {entry.preview ? (
-                <img
-                  alt=""
-                  className="size-10 shrink-0 rounded border object-cover"
-                  loading="lazy"
-                  src={entry.preview}
-                />
-              ) : (
-                <div className="flex size-10 shrink-0 items-center justify-center rounded border bg-muted/40">
-                  <PackageIcon className="size-4 text-muted-foreground" />
-                </div>
-              )}
-              <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <p className="truncate text-sm font-medium">
-                    {localized(entry.name, locale, entry.id)}
-                  </p>
-                  <Badge variant="secondary">
-                    {t(
-                      entry.tier === "official"
-                        ? "admin.plugins.tierOfficial"
-                        : "admin.plugins.tierCommunity",
-                    )}
-                  </Badge>
-                  {entry.installedVersion && (
-                    <Badge variant="outline">
-                      {t("admin.plugins.installedBadge", {
-                        version: entry.installedVersion,
-                      })}
-                    </Badge>
-                  )}
-                </div>
-                <p className="truncate text-xs text-muted-foreground">
-                  {localized(entry.description, locale, "") ||
-                    entry.author?.name ||
-                    storeSourceName(entry.sourceId)}
+      )}
+      {storeQuery.isPending && (
+        <div className="flex items-center gap-2 px-3.5 py-4 text-sm text-tone-ink-muted">
+          <Spinner className="size-4" />
+          {t("admin.plugins.loading")}
+        </div>
+      )}
+      {storeQuery.isError && (
+        <QueryErrorState
+          className="min-h-36 py-6 text-tone-ink-muted"
+          isRetrying={storeQuery.isFetching}
+          onRetry={() => void storeQuery.refetch()}
+        />
+      )}
+      {storeEntries.map((entry) => (
+        <div
+          className="flex items-center justify-between gap-3 px-3.5 py-3 transition-colors hover:bg-tone-hover/60"
+          key={`${entry.sourceId}:${entry.id}`}
+        >
+          <div className="flex min-w-0 items-center gap-3">
+            {entry.preview ? (
+              <img
+                alt=""
+                className="size-10 shrink-0 rounded-[var(--tone-radius-sm)] object-cover ring-1 ring-inset ring-tone-border-subtle"
+                decoding="async"
+                loading="lazy"
+                src={entry.preview}
+              />
+            ) : (
+              <div className="flex size-10 shrink-0 items-center justify-center rounded-[var(--tone-radius-sm)] bg-tone-subtle">
+                <PackageIcon className="size-4 text-tone-ink-muted" />
+              </div>
+            )}
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <p className="truncate text-sm font-medium text-tone-ink">
+                  {localized(entry.name, locale, entry.id)}
                 </p>
-                {(entry.contributes?.shareCardTemplates ?? []).some(
-                  (card) => card.preview,
-                ) && (
-                  <div className="mt-2 flex flex-wrap gap-1.5">
-                    {(entry.contributes?.shareCardTemplates ?? [])
-                      .filter((card) => card.preview)
-                      .slice(0, 5)
-                      .map((card) => (
-                        <img
-                          alt={localized(card.name, locale, card.id)}
-                          className="h-14 w-auto rounded border object-cover"
-                          key={card.id}
-                          loading="lazy"
-                          src={card.preview ?? ""}
-                          title={localized(card.name, locale, card.id)}
-                        />
-                      ))}
-                  </div>
+                <Badge variant="secondary">
+                  {t(
+                    entry.tier === "official"
+                      ? "admin.plugins.tierOfficial"
+                      : "admin.plugins.tierCommunity",
+                  )}
+                </Badge>
+                {entry.installedVersion && (
+                  <Badge variant="outline">
+                    {t("admin.plugins.installedBadge", {
+                      version: entry.installedVersion,
+                    })}
+                  </Badge>
                 )}
               </div>
-            </div>
-            <div className="flex shrink-0 items-center gap-2">
-              {installButtonFor(entry)}
+              <div className="mt-0.5 truncate text-[13px] text-tone-ink-muted">
+                {localized(entry.description, locale, "") ||
+                  entry.author?.name ||
+                  storeSourceName(entry.sourceId)}
+              </div>
+              {(entry.contributes?.shareCardTemplates ?? []).some(
+                (card) => card.preview,
+              ) && (
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {(entry.contributes?.shareCardTemplates ?? [])
+                    .filter((card) => card.preview)
+                    .slice(0, 5)
+                    .map((card) => (
+                      <img
+                        alt={localized(card.name, locale, card.id)}
+                        className="h-14 w-auto rounded-[var(--tone-radius-sm)] object-cover ring-1 ring-tone-border-subtle"
+                        decoding="async"
+                        key={card.id}
+                        loading="lazy"
+                        src={card.preview ?? ""}
+                        title={localized(card.name, locale, card.id)}
+                      />
+                    ))}
+                </div>
+              )}
             </div>
           </div>
-        ))}
-        {storeQuery.data && storeEntries.length === 0 && (
-          <p className="text-sm text-muted-foreground">
-            {t("admin.plugins.storeEmpty")}
-          </p>
-        )}
-      </CardContent>
-    </Card>
+          <div className="flex shrink-0 items-center gap-2">
+            {installButtonFor(entry)}
+          </div>
+        </div>
+      ))}
+      {storeQuery.data && storeEntries.length === 0 && (
+        <p className="px-3.5 py-4 text-sm text-tone-ink-muted">
+          {t("admin.plugins.storeEmpty")}
+        </p>
+      )}
+    </SettingsSectionGroup>
   );
 }

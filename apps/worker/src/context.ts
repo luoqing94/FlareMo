@@ -1,26 +1,30 @@
+import {
+  memosPatScopesAllowPath,
+  memosPatScopesFromPermissions,
+} from "@flaremo/contracts/pat";
 import { createDb } from "@flaremo/db";
 import {
-  ForbiddenError,
   getFlaremoUserByAuthSessionToken,
   getFlaremoUserByAuthUserId,
-  getUserRegistrationAllowed,
-  isActiveTeamMember,
+} from "@flaremo/domain/auth";
+import { ForbiddenError, UnauthorizedError } from "@flaremo/domain/errors";
+import {
   type PlanLimits,
   parseUserPlanLimits,
   SELF_HOST_UNLIMITED,
-  UnauthorizedError,
   type UserPlanLimits,
-} from "@flaremo/domain";
+} from "@flaremo/domain/limits";
+import { isActiveTeamMember } from "@flaremo/domain/team-permissions";
 import type { Context } from "hono";
 import {
   type FlareMoAuth,
+  getPublicUrl,
+  getRequiredBetterAuthSecret,
   getTrustedOrigins,
   MEMOS_PAT_CONFIG_ID,
 } from "./auth-env";
 import type { FlareMoEnv } from "./env";
 import { memoFilterScanLimit } from "./filter-scan-limit";
-import { resolveOauthIntegrationCached } from "./integrations/config";
-import { authenticateMemosAccessToken } from "./memos-native-auth";
 
 export type HonoBindings = {
   Bindings: FlareMoEnv;
@@ -41,6 +45,13 @@ export type HonoBindings = {
       env: FlareMoEnv,
       userId: string,
     ) => Promise<UserPlanLimits | null> | UserPlanLimits | null;
+    /**
+     * Full pre-rebased request pathname propagated across `mountLazyRoute`
+     * proxies so path-based security checks (like PAT scopes) evaluate the
+     * external mount path (`/api/app/admin/...`) rather than the stripped
+     * sub-app path (`/plugins/...`).
+     */
+    originalPath?: string;
   };
 };
 
@@ -100,6 +111,10 @@ export function loadAuthFactory() {
 // sign-up, social providers) still build their own instance.
 const authCache = new WeakMap<FlareMoEnv, Promise<FlareMoAuth>>();
 
+export function hasCachedFlareMoAuth(env: FlareMoEnv): boolean {
+  return authCache.has(env);
+}
+
 export function getFlareMoAuth(env: FlareMoEnv): Promise<FlareMoAuth> {
   let pending = authCache.get(env);
   if (!pending) {
@@ -151,34 +166,49 @@ const oauthAuthCache = new WeakMap<
   { key: string; auth: FlareMoAuth }
 >();
 
+/** Clear the cached OAuth-enabled Better Auth instance for this env. */
+export function invalidateOauthAuthCache(env: FlareMoEnv): void {
+  oauthAuthCache.delete(env);
+}
+
 /**
  * Auth instance for /api/auth/* with social providers wired in when the
  * instance has them configured (env first, then the owner's encrypted D1
  * settings). Provider config is checked against a short TTL cache; the
- * rebuild itself only happens when the resolved config actually changes.
+ * rebuild itself only happens when the resolved config or registration policy
+ * actually changes.
  */
 export async function getFlareMoAuthHandler(env: FlareMoEnv) {
   const db = getFlareMoDb(env);
+  const { resolveOauthIntegrationCached } =
+    await import("./integrations/config");
   const oauth = await resolveOauthIntegrationCached(env, db);
   if (!oauth.google && !oauth.github) {
     return getFlareMoAuth(env);
   }
-  const key =
-    oauth.revision ??
-    `env:${oauth.google?.clientId ?? ""}:${oauth.github?.clientId ?? ""}`;
-  const cached = oauthAuthCache.get(env);
-  if (cached && cached.key === key) return cached.auth;
-  let registrationOpen = true;
+  let registrationOpen = false;
+  let registrationReadOk = true;
   try {
+    const { getUserRegistrationAllowed } =
+      await import("@flaremo/domain/registration");
     registrationOpen = await getUserRegistrationAllowed(db);
   } catch (error) {
-    // Fail open: the registration toggle read must never break sign-in.
-    // Leave a trace — a silently broken D1 binding would otherwise
-    // re-open registration without anyone noticing.
+    registrationReadOk = false;
+    // Fail closed: registration is closed by default, so a transient D1 read
+    // failure must never silently open implicit OAuth sign-up or cache that
+    // degraded state for the isolate's lifetime.
     console.error(
-      "[auth] registration toggle read failed, failing open",
+      "[auth] registration toggle read failed, failing closed",
       error,
     );
+  }
+  const baseKey =
+    oauth.revision ??
+    `env:${oauth.google?.clientId ?? ""}:${oauth.github?.clientId ?? ""}`;
+  const key = `${baseKey}:reg=${registrationOpen ? "1" : "0"}`;
+  if (registrationReadOk) {
+    const cached = oauthAuthCache.get(env);
+    if (cached && cached.key === key) return cached.auth;
   }
   const { createFlareMoAuth } = await loadAuthFactory();
   const auth = createFlareMoAuth(env, db, {
@@ -188,7 +218,9 @@ export async function getFlareMoAuthHandler(env: FlareMoEnv) {
     },
     disableSocialImplicitSignUp: !registrationOpen,
   });
-  oauthAuthCache.set(env, { key, auth });
+  if (registrationReadOk) {
+    oauthAuthCache.set(env, { key, auth });
+  }
   return auth;
 }
 
@@ -199,6 +231,8 @@ export async function getRequestContext(c: Context<HonoBindings>) {
   if (token) {
     assertTrustedBearerOrigin(c);
     if (!token.startsWith("memos_pat_")) {
+      const { authenticateMemosAccessToken } =
+        await import("./memos-native-auth");
       const nativeAccess = await authenticateMemosAccessToken({
         db,
         env: c.env,
@@ -261,6 +295,21 @@ export async function getRequestContext(c: Context<HonoBindings>) {
     if (!user) throw new UnauthorizedError();
     assertActiveMember(user);
 
+    // A PAT only reaches the surfaces its scopes cover. Migration 0050 narrows
+    // legacy rows to notes; null remains unrestricted for an un-migrated row.
+    // Check `originalPath` first so lazily mounted sub-apps (which re-base
+    // `c.req.path` relative to their mount prefix) enforce the exact same
+    // external prefix rules as static mounts.
+    const patScopes = memosPatScopesFromPermissions(
+      verification.key.permissions,
+    );
+    const effectivePath = c.get("originalPath") ?? c.req.path;
+    if (!memosPatScopesAllowPath(patScopes, effectivePath)) {
+      throw new ForbiddenError(
+        "This personal access token is not allowed to use this endpoint.",
+      );
+    }
+
     return {
       db,
       user,
@@ -312,36 +361,267 @@ export async function getOptionalRequestContext(c: Context<HonoBindings>) {
   }
 }
 
+/**
+ * Better Auth's session cookie names (the `advanced.cookiePrefix` is
+ * `flaremo` and HTTPS deployments add the `__Secure-` prefix). Parsing the
+ * exact cookie header lets the worker reject unauthenticated or mismatched
+ * cookie attempts without touching D1 or importing Better Auth.
+ */
+const SESSION_COOKIE_NAME = "flaremo.session_token";
+const SECURE_SESSION_COOKIE_NAME = "__Secure-flaremo.session_token";
+const SESSION_COOKIE_NAMES = [SESSION_COOKIE_NAME, SECURE_SESSION_COOKIE_NAME];
+
+// Better Auth's default sliding-window session config (`expiresIn = 7d`,
+// `updateAge = 1d`, both left at defaults in `apps/worker/src/auth.ts`).
+// Better Auth refreshes a session only when
+// `expiresAt - expiresIn + updateAge <= now` (i.e. `expiresAt - 6d <= now`).
+const SESSION_EXPIRES_IN_MS = 7 * 86_400_000;
+const SESSION_UPDATE_AGE_MS = 86_400_000;
+const SESSION_REFRESH_WINDOW_MS = SESSION_EXPIRES_IN_MS - SESSION_UPDATE_AGE_MS;
+
+const HMAC_SHA256_ALGORITHM = { name: "HMAC", hash: "SHA-256" } as const;
+const BASE64_HMAC_SHA256_RE = /^[A-Za-z0-9+/]{43}=$/;
+const MAX_CACHED_HMAC_KEYS = 8;
+const textEncoder = new TextEncoder();
+const hmacVerifyKeyCache = new Map<string, Promise<CryptoKey>>();
+
+function getHmacVerifyKey(secret: string): Promise<CryptoKey> {
+  let pending = hmacVerifyKeyCache.get(secret);
+  if (!pending) {
+    if (hmacVerifyKeyCache.size >= MAX_CACHED_HMAC_KEYS) {
+      hmacVerifyKeyCache.clear();
+    }
+    pending = crypto.subtle
+      .importKey(
+        "raw",
+        textEncoder.encode(secret),
+        HMAC_SHA256_ALGORITHM,
+        false,
+        ["verify"],
+      )
+      .catch((error) => {
+        hmacVerifyKeyCache.delete(secret);
+        throw error;
+      });
+    hmacVerifyKeyCache.set(secret, pending);
+  }
+  return pending;
+}
+
+function tryDecodeCookieValue(value: string): string {
+  if (!value.includes("%")) return value;
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
+/**
+ * Parse an HTTP `Cookie` header into a Map matching `better-call`'s cookie
+ * parser (first value wins, trims whitespace, unwraps quoted values, and
+ * percent-decodes).
+ */
+function parseCookieHeader(header: string): Map<string, string> {
+  const cookies = new Map<string, string>();
+  let index = 0;
+  while (index < header.length) {
+    const eqIdx = header.indexOf("=", index);
+    if (eqIdx === -1) break;
+    let endIdx = header.indexOf(";", index);
+    if (endIdx === -1) {
+      endIdx = header.length;
+    } else if (endIdx < eqIdx) {
+      index = header.lastIndexOf(";", eqIdx - 1) + 1;
+      continue;
+    }
+    const key = header.slice(index, eqIdx).trim();
+    if (key && !cookies.has(key)) {
+      let val = header.slice(eqIdx + 1, endIdx).trim();
+      if (
+        val.length >= 2 &&
+        val.codePointAt(0) === 34 &&
+        val.codePointAt(val.length - 1) === 34
+      ) {
+        val = val.slice(1, -1);
+      }
+      cookies.set(key, tryDecodeCookieValue(val));
+    }
+    index = endIdx + 1;
+  }
+  return cookies;
+}
+
+export function getBrowserSessionCookieName(env: FlareMoEnv): string {
+  return new URL(getPublicUrl(env)).protocol === "https:"
+    ? SECURE_SESSION_COOKIE_NAME
+    : SESSION_COOKIE_NAME;
+}
+
+function getBrowserSessionCookieValue(
+  headers: Headers,
+  env: FlareMoEnv,
+): string | null {
+  const cookie = headers.get("cookie");
+  if (!cookie) return null;
+  if (!SESSION_COOKIE_NAMES.some((name) => cookie.includes(`${name}=`))) {
+    return null;
+  }
+  const value = parseCookieHeader(cookie).get(getBrowserSessionCookieName(env));
+  return value || null;
+}
+
+export function hasBrowserSessionCookie(
+  headers: Headers,
+  env?: FlareMoEnv,
+): boolean {
+  if (env) {
+    return getBrowserSessionCookieValue(headers, env) !== null;
+  }
+  const cookie = headers.get("cookie");
+  if (!cookie) return false;
+  if (!SESSION_COOKIE_NAMES.some((name) => cookie.includes(`${name}=`))) {
+    return false;
+  }
+  const parsed = parseCookieHeader(cookie);
+  return SESSION_COOKIE_NAMES.some((name) => Boolean(parsed.get(name)));
+}
+
+/**
+ * Verify a Better Auth (`better-call`) HMAC-SHA256 signed session cookie value
+ * (`<token>.<base64(HMAC-SHA256(token, secret))>`) directly with Web Crypto.
+ * Returns the verified session token, or `null` when malformed or invalid.
+ */
+export async function verifySignedBrowserSessionCookie(
+  value: string,
+  secret: string,
+): Promise<string | null> {
+  const signatureStartPos = value.lastIndexOf(".");
+  if (signatureStartPos < 1) return null;
+  const token = value.substring(0, signatureStartPos);
+  const signature = value.substring(signatureStartPos + 1);
+  if (!BASE64_HMAC_SHA256_RE.test(signature)) return null;
+
+  try {
+    const binary = atob(signature);
+    if (binary.length !== 32) return null;
+    const signatureBytes = new Uint8Array(32);
+    for (let i = 0; i < 32; i += 1) {
+      signatureBytes[i] = binary.charCodeAt(i);
+    }
+    const key = await getHmacVerifyKey(secret);
+    const valid = await crypto.subtle.verify(
+      HMAC_SHA256_ALGORITHM,
+      key,
+      signatureBytes,
+      textEncoder.encode(token),
+    );
+    return valid ? token : null;
+  } catch {
+    return null;
+  }
+}
+
+export function shouldRefreshBrowserSession(
+  expiresAt: Date,
+  nowMs = Date.now(),
+): boolean {
+  return expiresAt.valueOf() - SESSION_REFRESH_WINDOW_MS <= nowMs;
+}
+
+/**
+ * Context for endpoints that are safe for a `notes`-scoped machine credential:
+ * the reader settings that describe what the client may use (voice, email,
+ * OAuth availability), the capture status probe, and the insight queue that the
+ * DSH executor drives.
+ *
+ * The browser path is unchanged. A bearer credential takes the same route as
+ * every other data endpoint (`getRequestContext`: PAT or device token, exact
+ * Origin when one is supplied), so the scope check already applied there
+ * remains the only authority. Nothing here widens what a `notes` token can do:
+ * account, token management and connected-app revocation stay on
+ * {@link getBrowserRequestContext}, which still refuses every bearer.
+ */
+export async function getClientRequestContext(c: Context<HonoBindings>) {
+  if (!c.req.raw.headers.has("authorization")) {
+    return getBrowserRequestContext(c);
+  }
+  return getRequestContext(c);
+}
+
 export async function getBrowserRequestContext(c: Context<HonoBindings>) {
   if (c.req.raw.headers.has("authorization")) {
     throw new UnauthorizedError();
   }
 
   const db = getFlareMoDb(c.env);
-  const auth = await getFlareMoAuth(c.env);
-  const session = await auth.api.getSession({
-    headers: c.req.raw.headers,
-  });
-  if (!session) throw new UnauthorizedError();
-
+  // Requests with no session cookie are unauthenticated, full stop: answer 401
+  // before the origin contract so the "no credentials → 401" behavior stays
+  // stable on every route. Only an actual cookie attempt pays for the origin
+  // check, and an unsafe cookie request from the wrong origin is rejected
+  // before signature verification or session lookup runs.
+  const rawCookieValue = getBrowserSessionCookieValue(c.req.raw.headers, c.env);
+  if (!rawCookieValue) {
+    throw new UnauthorizedError();
+  }
   assertTrustedCookieMutation(c);
 
-  const user = await getFlaremoUserByAuthUserId(db, session.user.id);
-  if (!user) throw new UnauthorizedError();
-  assertActiveMember(user);
+  // Fast path (issue #163): verify Better Auth's HMAC-SHA256 signed session
+  // cookie with Web Crypto and query D1 `auth_sessions` directly without
+  // dynamically importing `better-auth` (~1.8 MiB, which breaches the Workers
+  // Free 10ms CPU budget on cold isolates). Always queries D1 live so sign-out
+  // and password reset invalidate immediately; only falls back to Better Auth
+  // once per 24h when the sliding-window refresh window is reached.
+  const token = await verifySignedBrowserSessionCookie(
+    rawCookieValue,
+    getRequiredBetterAuthSecret(c.env),
+  );
+  if (!token) {
+    throw new UnauthorizedError();
+  }
+
+  const resolved = await getFlaremoUserByAuthSessionToken(db, token);
+  if (!resolved) {
+    throw new UnauthorizedError();
+  }
+  assertActiveMember(resolved.user);
+
+  if (shouldRefreshBrowserSession(resolved.session.expiresAt)) {
+    const auth = await getFlareMoAuth(c.env);
+    const refreshed = await auth.api.getSession({
+      headers: c.req.raw.headers,
+    });
+    if (!refreshed || refreshed.user.id !== resolved.authUserId) {
+      throw new UnauthorizedError();
+    }
+
+    return {
+      db,
+      user: resolved.user,
+      authUserId: refreshed.user.id,
+      credential: "session" as const,
+      bearerSession: false,
+      nativeAccessToken: false,
+      session: null,
+      memoFilterScanLimit: memoFilterScanLimit(c.env),
+      authUser: browserAuthUserSummary(refreshed.user) ?? resolved.authUser,
+      limits: c.get("planLimits") ?? SELF_HOST_UNLIMITED,
+      userLimits: await resolveUserLimits(c, resolved.user.id),
+    };
+  }
 
   return {
     db,
-    user,
-    authUserId: session.user.id,
+    user: resolved.user,
+    authUserId: resolved.authUserId,
     credential: "session" as const,
     bearerSession: false,
     nativeAccessToken: false,
     session: null,
     memoFilterScanLimit: memoFilterScanLimit(c.env),
-    authUser: browserAuthUserSummary(session.user),
+    authUser: resolved.authUser,
     limits: c.get("planLimits") ?? SELF_HOST_UNLIMITED,
-    userLimits: await resolveUserLimits(c, user.id),
+    userLimits: await resolveUserLimits(c, resolved.user.id),
   };
 }
 

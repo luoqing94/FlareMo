@@ -31,12 +31,17 @@ import { patchTasksCache } from "./task-cache";
 export function TaskFormDialog({
   task,
   defaultProjectId,
+  defaultTitle,
+  defaultDueAt,
   open,
   onSaved,
   onOpenChange,
 }: {
   task?: Task;
   defaultProjectId?: string;
+  /** New task only: what was already typed into the quick-add line. */
+  defaultTitle?: string;
+  defaultDueAt?: string;
   open: boolean;
   onSaved: () => void;
   onOpenChange: (open: boolean) => void;
@@ -44,7 +49,7 @@ export function TaskFormDialog({
   const { t } = useI18n();
   const queryClient = useQueryClient();
   const projectsQuery = useQuery({
-    queryKey: ["projects"],
+    queryKey: queryKeys.projects.all,
     queryFn: () => listProjects(),
   });
   const [projectId, setProjectId] = useState<string>(
@@ -55,7 +60,7 @@ export function TaskFormDialog({
   const [priority, setPriority] = useState<TaskPriority>(
     task?.priority ?? "none",
   );
-  const [dueAt, setDueAt] = useState(task?.due_at ?? "");
+  const [dueAt, setDueAt] = useState((task?.due_at ?? "").slice(0, 10));
   const [status, setStatus] = useState<TaskStatus>(task?.status ?? "todo");
 
   // Seed on open instead of on mount: the dialog for a task stays mounted
@@ -64,13 +69,13 @@ export function TaskFormDialog({
   useEffect(() => {
     if (open) {
       setProjectId(task?.project_id ?? defaultProjectId ?? "");
-      setTitle(task?.title ?? "");
+      setTitle(task?.title ?? defaultTitle ?? "");
       setNotes(task?.notes ?? "");
       setPriority(task?.priority ?? "none");
-      setDueAt(task?.due_at ?? "");
+      setDueAt((task?.due_at ?? defaultDueAt ?? "").slice(0, 10));
       setStatus(task?.status ?? "todo");
     }
-  }, [open, task, defaultProjectId]);
+  }, [open, task, defaultProjectId, defaultTitle, defaultDueAt]);
 
   // Active projects to pick from; when editing, a task still pointing at an
   // archived project keeps that option so the value never disappears.
@@ -157,6 +162,8 @@ export function TaskFormDialog({
     },
   });
 
+  const canSave = Boolean(title.trim()) && !saveMutation.isPending;
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md">
@@ -165,7 +172,13 @@ export function TaskFormDialog({
             {task ? t("projects.editTask") : t("projects.newTask")}
           </DialogTitle>
         </DialogHeader>
-        <div className="flex flex-col gap-4">
+        <form
+          className="flex flex-col gap-[var(--tone-space-4)]"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (canSave) saveMutation.mutate();
+          }}
+        >
           <Field label={t("projects.field.project")}>
             <Select
               value={projectId}
@@ -173,10 +186,7 @@ export function TaskFormDialog({
             >
               <option value="">{t("projects.unassigned")}</option>
               {projectOptions.map((project) => (
-                <option
-                  key={project.id}
-                  value={stripResourceName(project.id, "projects")}
-                >
+                <option key={project.id} value={project.id}>
                   {project.name}
                 </option>
               ))}
@@ -186,6 +196,14 @@ export function TaskFormDialog({
             <Input
               value={title}
               onChange={(event) => setTitle(event.target.value)}
+              onKeyDown={(event) => {
+                if (
+                  event.key === "Enter" &&
+                  (event.nativeEvent.isComposing || event.keyCode === 229)
+                ) {
+                  event.preventDefault();
+                }
+              }}
             />
           </Field>
           <div className="grid grid-cols-2 gap-3">
@@ -221,30 +239,54 @@ export function TaskFormDialog({
                 )}
               </Select>
             </Field>
-            <Field label={t("projects.field.dueDate")}>
-              <Input
-                type="date"
-                value={dueAt}
-                onChange={(event) => setDueAt(event.target.value)}
-              />
-            </Field>
+            <div className={task ? "col-span-2" : undefined}>
+              <Field label={t("projects.field.dueDate")}>
+                <Input
+                  type="date"
+                  value={dueAt}
+                  onChange={(event) => setDueAt(event.target.value)}
+                />
+              </Field>
+            </div>
           </div>
           <Field label={t("projects.field.notes")}>
             <Textarea
               rows={3}
               value={notes}
               onChange={(event) => setNotes(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing || event.keyCode === 229) {
+                  return;
+                }
+                if (
+                  event.key === "Enter" &&
+                  (event.metaKey || event.ctrlKey) &&
+                  canSave
+                ) {
+                  event.preventDefault();
+                  saveMutation.mutate();
+                }
+              }}
             />
           </Field>
-        </div>
-        <DialogFooter>
-          <Button
-            disabled={!title.trim() || saveMutation.isPending}
-            onClick={() => saveMutation.mutate()}
-          >
-            {t("common.save")}
-          </Button>
-        </DialogFooter>
+          <DialogFooter>
+            <Button
+              disabled={saveMutation.isPending}
+              type="button"
+              variant="outline"
+              onClick={() => onOpenChange(false)}
+            >
+              {t("common.cancel")}
+            </Button>
+            <Button
+              disabled={!title.trim()}
+              loading={saveMutation.isPending}
+              type="submit"
+            >
+              {task ? t("projects.saveTask") : t("projects.createTask")}
+            </Button>
+          </DialogFooter>
+        </form>
       </DialogContent>
     </Dialog>
   );

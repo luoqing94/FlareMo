@@ -1,7 +1,7 @@
-import { getPluginSettings } from "@flaremo/domain";
 import { Hono } from "hono";
 import { getFlareMoDb, type HonoBindings } from "../context";
 import { jsonError } from "../http";
+import { getPluginSettingsCached } from "../settings-cache";
 
 /**
  * Public plugin configuration. The SPA reads this before rendering plugin
@@ -44,7 +44,7 @@ function contentTypeFor(path: string): string {
 pluginsApi.get("/", async (c) => {
   try {
     const db = getFlareMoDb(c.env);
-    const settings = await getPluginSettings(db);
+    const settings = await getPluginSettingsCached(db);
     return c.json(settings);
   } catch (error) {
     return jsonError(c, error);
@@ -63,10 +63,17 @@ pluginsApi.get("/assets/:id/:version/*", async (c) => {
     ) {
       return c.json({ error: { message: "Not found" } }, 404);
     }
-    const prefix = `/api/app/plugins/assets/${id}/${version}/`;
-    const path = c.req.path.startsWith(prefix)
-      ? c.req.path.slice(prefix.length)
-      : "";
+    // `mountLazyRoute` re-bases `c.req.path` to `/assets/...` while forwarding
+    // the pre-rebased path via `originalPath`; accept both so direct sub-app
+    // calls and lazy mounts resolve the asset key identically.
+    const requestPath = c.get("originalPath") ?? c.req.path;
+    const fullPrefix = `/api/app/plugins/assets/${id}/${version}/`;
+    const localPrefix = `/assets/${id}/${version}/`;
+    const path = requestPath.startsWith(fullPrefix)
+      ? requestPath.slice(fullPrefix.length)
+      : requestPath.startsWith(localPrefix)
+        ? requestPath.slice(localPrefix.length)
+        : "";
     if (
       !path ||
       path.includes("..") ||
@@ -76,7 +83,7 @@ pluginsApi.get("/assets/:id/:version/*", async (c) => {
       return c.json({ error: { message: "Not found" } }, 404);
     }
     const db = getFlareMoDb(c.env);
-    const settings = await getPluginSettings(db);
+    const settings = await getPluginSettingsCached(db);
     const installed = settings.installed.some(
       (record) => record.id === id && record.version === version,
     );
@@ -96,9 +103,15 @@ pluginsApi.get("/assets/:id/:version/*", async (c) => {
       "x-content-type-options": "nosniff",
     });
     // Plugin assets are untrusted code: force an opaque origin whenever a
-    // browser navigates to them directly.
+    // browser navigates to them directly. SVG is a document too — scripts
+    // inside it would otherwise run on the app origin — so it gets the same
+    // treatment plus a download disposition. `<img src>` still renders it.
     if (contentType.startsWith("text/html")) {
       headers.set("content-security-policy", "sandbox; default-src 'none'");
+    }
+    if (contentType === "image/svg+xml") {
+      headers.set("content-security-policy", "sandbox; default-src 'none'");
+      headers.set("content-disposition", "attachment");
     }
     return new Response(object.body, { headers });
   } catch (error) {

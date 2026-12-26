@@ -9,7 +9,21 @@ import type { MemoCaptureInput } from "@/lib/local-memo-capture";
 import {
   MAX_UPLOAD_BYTES,
   willCompressOnUpload,
-} from "@/lib/upload-compression";
+} from "@/lib/upload/eligibility";
+
+/**
+ * A memo is a short note, not a photo album: nine images at most, laid out
+ * as a grid under the text. More pictures belong in an article.
+ */
+export const MAX_MEMO_IMAGES = 9;
+
+/** Images a capture will attach: picked image files plus pasted ones. */
+export function countMemoImages(input: MemoCaptureInput) {
+  return (
+    input.files.filter((file) => file.type.startsWith("image/")).length +
+    (input.preuploadedAttachmentNames?.length ?? 0)
+  );
+}
 
 export async function createMemoWithAttachments(input: MemoCaptureInput) {
   const memo = await createMemo({
@@ -75,6 +89,9 @@ export function validateMemoCaptureSubmission(
   }
   if (input.files.length > 100) {
     return new Error(t("toast.tooManyAttachments"));
+  }
+  if (countMemoImages(input) > MAX_MEMO_IMAGES) {
+    return new Error(t("toast.tooManyMemoImages"));
   }
   // A file over the cap is only rejected when nothing downstream can shrink it:
   // transcode-before-upload exists precisely for oversized photos and

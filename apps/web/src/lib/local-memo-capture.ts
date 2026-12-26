@@ -1,4 +1,5 @@
 import type { MemoVisibility } from "@flaremo/contracts";
+import type { MemoSchedule } from "@/lib/memo-schedule";
 
 /**
  * The single composer uses this id. Consumers that expose multiple compose
@@ -33,6 +34,12 @@ export type MemoCaptureInput = {
    * retried so a future idempotent create endpoint can recognize the replay.
    */
   clientId?: string;
+  /**
+   * "Remind me on this day": on send, the memo's open to-dos are filed as
+   * tasks due that day. Persisted with drafts and queued submissions so an
+   * offline send still schedules once it syncs.
+   */
+  schedule?: MemoSchedule;
 };
 
 export type MemoDraft = MemoCaptureInput & {
@@ -169,6 +176,7 @@ export function createMemoCaptureInput(
       ? { preuploadedAttachmentNames: [...input.preuploadedAttachmentNames] }
       : {}),
     clientId: input.clientId ?? createMemoCaptureClientId(),
+    ...(input.schedule ? { schedule: { ...input.schedule } } : {}),
   };
 }
 
@@ -257,7 +265,7 @@ export async function listQueuedMemoSubmissions(): Promise<
   );
   return records
     .map(fromQueuedSubmissionRecord)
-    .sort((left, right) => left.createdAt - right.createdAt);
+    .toSorted((left, right) => left.createdAt - right.createdAt);
 }
 
 export async function removeQueuedMemoSubmission(id: string) {
@@ -310,7 +318,7 @@ export async function flushQueuedMemoSubmissions(
 }
 
 export function isBrowserOnline() {
-  return typeof navigator === "undefined" || navigator.onLine !== false;
+  return typeof navigator === "undefined" || navigator.onLine;
 }
 
 function normalizeTags(tags: string[]) {
@@ -330,6 +338,7 @@ function toPersistedCapture(input: MemoCaptureInput): PersistedMemoCapture {
         }
       : {}),
     clientId: capture.clientId ?? createMemoCaptureClientId(),
+    ...(capture.schedule ? { schedule: capture.schedule } : {}),
     attachments: capture.files.map((file) => ({
       filename: file.name,
       contentType: file.type,
@@ -376,6 +385,7 @@ function fromPersistedCapture(record: PersistedMemoCapture): MemoCaptureInput {
       ? { preuploadedAttachmentNames: [...record.preuploadedAttachmentNames] }
       : {}),
     clientId: record.clientId,
+    ...(record.schedule ? { schedule: { ...record.schedule } } : {}),
   };
 }
 
@@ -454,8 +464,8 @@ async function openDatabase(): Promise<IDBDatabase | null> {
       databasePromise = undefined;
       finish(null);
     };
-    request.onerror = () => fail();
-    request.onblocked = () => fail();
+    request.addEventListener("error", () => fail());
+    request.addEventListener("blocked", () => fail());
   });
 
   return databasePromise;
@@ -469,11 +479,12 @@ async function getRecord<T>(storeName: string, key: IDBValidKey) {
     return await new Promise<T | null>((resolve) => {
       const transaction = database.transaction(storeName, "readonly");
       const request = transaction.objectStore(storeName).get(key);
-      request.onsuccess = () =>
-        resolve((request.result as T | undefined) ?? null);
-      request.onerror = () => resolve(null);
-      transaction.onabort = () => resolve(null);
-      transaction.onerror = () => resolve(null);
+      request.addEventListener("success", () =>
+        resolve((request.result as T | undefined) ?? null),
+      );
+      request.addEventListener("error", () => resolve(null));
+      transaction.addEventListener("abort", () => resolve(null));
+      transaction.addEventListener("error", () => resolve(null));
     });
   } catch {
     return null;
@@ -488,11 +499,12 @@ async function getAllRecords<T>(storeName: string): Promise<T[]> {
     return await new Promise<T[]>((resolve) => {
       const transaction = database.transaction(storeName, "readonly");
       const request = transaction.objectStore(storeName).getAll();
-      request.onsuccess = () =>
-        resolve((request.result as T[] | undefined) ?? []);
-      request.onerror = () => resolve([]);
-      transaction.onabort = () => resolve([]);
-      transaction.onerror = () => resolve([]);
+      request.addEventListener("success", () =>
+        resolve((request.result as T[] | undefined) ?? []),
+      );
+      request.addEventListener("error", () => resolve([]));
+      transaction.addEventListener("abort", () => resolve([]));
+      transaction.addEventListener("error", () => resolve([]));
     });
   } catch {
     return [];
@@ -510,9 +522,9 @@ async function putRecord<T extends { id: string }>(
     return await new Promise<boolean>((resolve) => {
       const transaction = database.transaction(storeName, "readwrite");
       transaction.objectStore(storeName).put(record);
-      transaction.oncomplete = () => resolve(true);
-      transaction.onabort = () => resolve(false);
-      transaction.onerror = () => resolve(false);
+      transaction.addEventListener("complete", () => resolve(true));
+      transaction.addEventListener("abort", () => resolve(false));
+      transaction.addEventListener("error", () => resolve(false));
     });
   } catch {
     return false;
@@ -527,9 +539,9 @@ async function deleteRecord(storeName: string, key: IDBValidKey) {
     return await new Promise<boolean>((resolve) => {
       const transaction = database.transaction(storeName, "readwrite");
       transaction.objectStore(storeName).delete(key);
-      transaction.oncomplete = () => resolve(true);
-      transaction.onabort = () => resolve(false);
-      transaction.onerror = () => resolve(false);
+      transaction.addEventListener("complete", () => resolve(true));
+      transaction.addEventListener("abort", () => resolve(false));
+      transaction.addEventListener("error", () => resolve(false));
     });
   } catch {
     return false;

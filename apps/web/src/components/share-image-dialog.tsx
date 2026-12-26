@@ -1,7 +1,7 @@
 import { resolveOptionValues } from "@flaremo/plugins";
 import { useQuery } from "@tanstack/react-query";
 import { toPng } from "html-to-image";
-import { DownloadIcon, Loader2Icon } from "lucide-react";
+import { DownloadIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import type { Memo } from "@/api";
@@ -16,7 +16,6 @@ import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -28,6 +27,7 @@ import {
   type ShareCardView,
   visibleCardViews,
 } from "@/lib/plugin-cards";
+import { queryKeys } from "@/lib/query-keys";
 import { cn } from "@/lib/utils";
 
 /**
@@ -118,7 +118,7 @@ export function ShareImageDialog({
     () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
   );
   const statsQuery = useQuery({
-    queryKey: ["memo-stats", timeZone, "all"],
+    queryKey: queryKeys.memoStats.forAllSpaces(timeZone),
     queryFn: () => getMemoStats(timeZone),
     enabled: open,
     staleTime: 60_000,
@@ -127,7 +127,7 @@ export function ShareImageDialog({
   // bundled defaults immediately and swaps to the configured set when the
   // public endpoint responds, so opening the dialog never blocks on a fetch.
   const pluginsQuery = useQuery({
-    queryKey: ["plugin-settings"],
+    queryKey: queryKeys.pluginSettings,
     queryFn: getPublicPluginSettings,
     enabled: open,
     staleTime: 5 * 60_000,
@@ -153,13 +153,12 @@ export function ShareImageDialog({
   // Bundled payloads are already in memory; installed ones load per
   // selection and cache by (plugin, version, card).
   const payloadQuery = useQuery({
-    queryKey: [
-      "plugin-card-payload",
+    queryKey: queryKeys.pluginCardPayload(
       card?.pluginId ?? "",
       card?.pluginVersion ?? "",
       card?.id ?? "",
-    ],
-    queryFn: () => loadCardPayload(card as ShareCardView),
+    ),
+    queryFn: () => loadCardPayload(card),
     enabled: open && !!card,
     staleTime: Number.POSITIVE_INFINITY,
     retry: false,
@@ -261,14 +260,16 @@ export function ShareImageDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md" showCloseButton={false}>
+      <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{t("share.imageTitle")}</DialogTitle>
-          <DialogDescription>{t("share.imageSubtitle")}</DialogDescription>
         </DialogHeader>
-        <div className="flex justify-center py-1 max-h-[60vh] overflow-y-auto [scrollbar-width:thin] [scrollbar-color:theme(colors.muted.foreground/30)_transparent]">
+        <div className="tone-scrollbar flex max-h-[60vh] justify-center overflow-auto py-1">
           {payload?.kind === "document" && (
-            <div ref={previewRef} className="rounded-lg shadow-sm">
+            <div
+              ref={previewRef}
+              className="max-w-full overflow-x-auto rounded-[var(--tone-radius-md)] shadow-[var(--tone-shadow-xs)]"
+            >
               <ShareCardDocumentView
                 context={{
                   data: cardData,
@@ -297,12 +298,29 @@ export function ShareImageDialog({
           )}
           {!payload && (
             <div
-              className="flex items-center justify-center rounded-lg border border-dashed text-sm text-muted-foreground"
-              style={{ width: size.width, height: size.height }}
+              className="flex max-w-full flex-col items-center justify-center gap-3 rounded-[var(--tone-radius-md)] border border-dashed border-tone-border bg-tone-subtle px-4 text-center text-sm text-tone-ink-muted"
+              style={{
+                width: size.width,
+                maxWidth: "100%",
+                height: size.height,
+              }}
             >
-              {payloadQuery.isError
-                ? t("share.templateUnavailable")
-                : t("share.loadingTemplate")}
+              <span>
+                {payloadQuery.isError
+                  ? t("share.templateUnavailable")
+                  : t("share.loadingTemplate")}
+              </span>
+              {payloadQuery.isError && (
+                <Button
+                  loading={payloadQuery.isFetching}
+                  size="sm"
+                  type="button"
+                  variant="outline"
+                  onClick={() => void payloadQuery.refetch()}
+                >
+                  {t("common.retry")}
+                </Button>
+              )}
             </div>
           )}
         </div>
@@ -339,49 +357,70 @@ export function ShareImageDialog({
           </div>
         )}
         <fieldset
-          aria-label={t("share.templateLabel")}
-          className="flex flex-wrap justify-center gap-1.5 border-0 p-0"
+          // One scrollable row: nine templates wrapped into 7 + 2 and left
+          // an orphan line. Bleeds to the dialog edge so the scroll reads as
+          // a strip, not a clipped box. min-w-0 overrides the fieldset default
+          // (min-inline-size: min-content) that otherwise widens the dialog.
+          className="no-scrollbar -mx-5 flex min-w-0 gap-1 overflow-x-auto border-0 px-5 py-0.5 [mask-image:linear-gradient(to_right,transparent,black_1.25rem,black_calc(100%-1.25rem),transparent)]"
         >
+          <legend className="sr-only">{t("share.templateLabel")}</legend>
           {cards.map((item) => (
-            <button
+            <Button
               aria-pressed={card?.id === item.id}
               className={cn(
-                "rounded-md px-3 py-1 text-xs motion-safe:transition-colors",
+                "h-7 shrink-0 rounded-[var(--tone-radius-pill)] border px-3 text-xs whitespace-nowrap",
                 card?.id === item.id
-                  ? "bg-accent text-accent-foreground"
-                  : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                  ? "border-tone-border-strong bg-tone-selected font-medium text-tone-ink hover:bg-tone-selected"
+                  : "border-transparent text-tone-ink-muted hover:bg-tone-hover hover:text-tone-ink",
               )}
               key={item.id}
+              size="xs"
               type="button"
+              variant="ghost"
               onClick={() => setTemplateId(item.id)}
             >
               {resolveCardLabel(item, locale, t)}
-            </button>
+            </Button>
           ))}
         </fieldset>
+        {statsQuery.isError && (
+          <div
+            className="flex items-center justify-between gap-2 text-xs text-tone-ink-muted"
+            role="status"
+          >
+            <span>{t("toast.requestFailed")}</span>
+            <Button
+              loading={statsQuery.isFetching}
+              size="xs"
+              type="button"
+              variant="ghost"
+              onClick={() => void statsQuery.refetch()}
+            >
+              {t("common.retry")}
+            </Button>
+          </div>
+        )}
         <DialogFooter>
           <Button
             className="w-full sm:w-auto"
+            onClick={() => onOpenChange(false)}
+            type="button"
+            variant="outline"
+          >
+            {t("common.cancel")}
+          </Button>
+          <Button
+            className="w-full sm:w-auto"
             disabled={
-              isExporting ||
-              statsQuery.isPending ||
-              !card ||
-              !payload ||
-              payloadQuery.isError
+              statsQuery.isPending || !card || !payload || payloadQuery.isError
             }
+            loading={isExporting}
             onClick={() => void exportImage()}
             type="button"
             variant="brand"
           >
-            {isExporting ? (
-              <Loader2Icon
-                className="motion-safe:animate-spin"
-                data-icon="inline-start"
-              />
-            ) : (
-              <DownloadIcon data-icon="inline-start" />
-            )}
-            {isExporting ? t("share.exporting") : t("share.exportImage")}
+            <DownloadIcon data-icon="inline-start" />
+            {t("share.exportImage")}
           </Button>
         </DialogFooter>
       </DialogContent>
