@@ -54,12 +54,16 @@ export function useAccountSettingsMutations({
   setNewPassword,
   setNewPasswordConfirmation,
   setPasswordError,
+  setTokenCopyError,
+  setTokenCreateError,
   setTokenError,
   setTokenExpiryDays,
   setTokenName,
+  setTokenScopes,
   t,
   tokenExpiryDays,
   tokenName,
+  tokenScopes,
   username,
 }: {
   username: string;
@@ -71,6 +75,8 @@ export function useAccountSettingsMutations({
   emailCurrentPassword: string;
   tokenName: string;
   tokenExpiryDays: string;
+  tokenScopes: import("@flaremo/contracts").MemosPatScope[];
+  setTokenScopes: (value: import("@flaremo/contracts").MemosPatScope[]) => void;
   createdToken: string | null;
   deletePassword: string;
   session: ReturnType<typeof authClient.useSession>;
@@ -88,6 +94,8 @@ export function useAccountSettingsMutations({
   setEmailVerificationPending: (value: boolean) => void;
   setDeleteError: (value: string | null) => void;
   setDeletePassword: (value: string) => void;
+  setTokenCopyError: (value: string | null) => void;
+  setTokenCreateError: (value: string | null) => void;
   setTokenError: (value: string | null) => void;
   setCreatedToken: (value: string | null) => void;
   copyToken: (text: string) => Promise<boolean>;
@@ -110,6 +118,7 @@ export function useAccountSettingsMutations({
   const updateProfileMutation = useMutation({
     mutationFn: updateCurrentUserProfile,
     onSuccess: async () => {
+      toast.success(t("toast.saved"));
       await queryClient.invalidateQueries({
         queryKey: queryKeys.currentUser,
       });
@@ -120,6 +129,7 @@ export function useAccountSettingsMutations({
   const uploadAvatarMutation = useMutation({
     mutationFn: uploadAvatar,
     onSuccess: async () => {
+      toast.success(t("toast.saved"));
       await queryClient.invalidateQueries({
         queryKey: queryKeys.currentUser,
       });
@@ -130,6 +140,7 @@ export function useAccountSettingsMutations({
   const deleteAvatarMutation = useMutation({
     mutationFn: deleteAvatar,
     onSuccess: async () => {
+      toast.success(t("toast.saved"));
       await queryClient.invalidateQueries({
         queryKey: queryKeys.currentUser,
       });
@@ -140,7 +151,7 @@ export function useAccountSettingsMutations({
   const retryExportMutation = useMutation({
     mutationFn: createExportTask,
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["data-tasks"] });
+      await queryClient.invalidateQueries({ queryKey: queryKeys.dataTasks });
     },
     onError: (error) =>
       toast.error(errorMessage(error, t("transfer.retryFailed"))),
@@ -152,6 +163,7 @@ export function useAccountSettingsMutations({
       if (result.error) throw result.error;
     },
     onSuccess: async () => {
+      toast.success(t("toast.saved"));
       await session.refetch();
       await queryClient.invalidateQueries({
         queryKey: queryKeys.currentUser,
@@ -172,12 +184,22 @@ export function useAccountSettingsMutations({
       });
       if (result.error) throw result.error;
     },
+    onSuccess: () => {
+      toast.success(t("toast.saved"));
+    },
   });
 
   const changeEmailMutation = useMutation({
     mutationFn: changeEmail,
     onSuccess: async (result) => {
       setEmailVerificationPending(result.verification_sent === true);
+      toast.success(
+        t(
+          result.verification_sent
+            ? "auth.emailChangeVerificationSent"
+            : "toast.saved",
+        ),
+      );
       await session.refetch();
     },
   });
@@ -186,11 +208,13 @@ export function useAccountSettingsMutations({
     mutationFn: createPersonalAccessToken,
     onSuccess: async (result) => {
       setCreatedToken(result.token);
+      setTokenCopyError(null);
       resetCopied();
       setTokenName("");
       setTokenExpiryDays("");
+      setTokenScopes(["notes"]);
       await queryClient.invalidateQueries({
-        queryKey: ["personal-access-tokens"],
+        queryKey: queryKeys.personalAccessTokens,
       });
     },
   });
@@ -198,8 +222,9 @@ export function useAccountSettingsMutations({
   const revokeTokenMutation = useMutation({
     mutationFn: revokePersonalAccessToken,
     onSuccess: async () => {
+      toast.success(t("toast.updated"));
       await queryClient.invalidateQueries({
-        queryKey: ["personal-access-tokens"],
+        queryKey: queryKeys.personalAccessTokens,
       });
     },
   });
@@ -207,8 +232,9 @@ export function useAccountSettingsMutations({
   const deleteTokenMutation = useMutation({
     mutationFn: deletePersonalAccessToken,
     onSuccess: async () => {
+      toast.success(t("toast.deleted"));
       await queryClient.invalidateQueries({
-        queryKey: ["personal-access-tokens"],
+        queryKey: queryKeys.personalAccessTokens,
       });
     },
   });
@@ -303,31 +329,36 @@ export function useAccountSettingsMutations({
   const handleCreateToken = async () => {
     const normalizedDays = tokenExpiryDays.trim();
     const expiresInDays = Number(normalizedDays);
+    const permanent = expiresInDays === 0 && normalizedDays !== "";
     if (
       !tokenName.trim() ||
+      (permanent && tokenScopes.includes("admin")) ||
       (normalizedDays &&
+        !permanent &&
         (!Number.isInteger(expiresInDays) ||
           expiresInDays < 1 ||
           expiresInDays > 365))
     ) {
-      setTokenError(t("auth.tokenValidation"));
+      setTokenCreateError(t("auth.tokenValidation"));
       return;
     }
-    setTokenError(null);
+    setTokenCreateError(null);
     try {
       await createTokenMutation.mutateAsync({
-        expires_in_days: normalizedDays ? expiresInDays : null,
+        expires_in_days: normalizedDays ? expiresInDays : undefined,
         name: tokenName.trim(),
+        scopes: tokenScopes,
       });
     } catch (error) {
-      setTokenError(errorMessage(error, t("auth.tokenCreateFailed")));
+      setTokenCreateError(errorMessage(error, t("auth.tokenCreateFailed")));
     }
   };
 
   const handleCopyToken = async () => {
     if (!createdToken) return;
+    setTokenCopyError(null);
     const ok = await copyToken(createdToken);
-    if (!ok) setTokenError(t("auth.copyFailed"));
+    if (!ok) setTokenCopyError(t("auth.copyFailed"));
   };
 
   const handleRevokeToken = async (id: string) => {

@@ -90,13 +90,13 @@ test("renders inline body images and keeps the gallery for the rest", async ({
     .toBeGreaterThan(0);
 
   // Dedup: the referenced attachment leaves the gallery, the loose one stays.
-  // A gallery image row carries two same-href anchors (image wrapper + file row).
+  // Gallery images are lightbox buttons named after the file.
   await expect(
-    page.locator(`a[href*="/api/v1/attachments/${loose.id}/blob"]`).first(),
+    page.getByRole("button", { name: loose.filename }),
   ).toBeVisible();
-  await expect(
-    page.locator(`a[href*="/api/v1/attachments/${inline.id}/blob"]`),
-  ).toHaveCount(0);
+  await expect(page.getByRole("button", { name: inline.filename })).toHaveCount(
+    0,
+  );
 });
 
 test("degrades a dead body image to a placeholder", async ({
@@ -173,15 +173,13 @@ async function pastePng(
     ([sel, base64, name]) => {
       const element = document.querySelector(sel);
       if (!element) return false;
-      const binary = atob(base64 as string);
+      const binary = atob(base64);
       const bytes = new Uint8Array(binary.length);
       for (let i = 0; i < binary.length; i += 1) {
         bytes[i] = binary.charCodeAt(i);
       }
       const dataTransfer = new DataTransfer();
-      dataTransfer.items.add(
-        new File([bytes], name as string, { type: "image/png" }),
-      );
+      dataTransfer.items.add(new File([bytes], name, { type: "image/png" }));
       element.dispatchEvent(
         new ClipboardEvent("paste", {
           bubbles: true,

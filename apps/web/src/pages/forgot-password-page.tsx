@@ -3,10 +3,13 @@ import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { getRegistrationStatus, requestPasswordReset } from "@/api";
 import { AuthPageFrame } from "@/components/auth-page-frame";
+import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
 import { useI18n } from "@/i18n";
 import { errorMessage } from "@/lib/error";
+import { queryKeys } from "@/lib/query-keys";
 
 export function ForgotPasswordPage() {
   const { t } = useI18n();
@@ -19,7 +22,7 @@ export function ForgotPasswordPage() {
   // "transactional email configured" signal: without an email provider the
   // only reset path is the self-hosted recovery-key flow.
   const statusQuery = useQuery({
-    queryKey: ["auth-registration-status"],
+    queryKey: queryKeys.authRegistrationStatus,
     queryFn: getRegistrationStatus,
     retry: false,
   });
@@ -43,11 +46,11 @@ export function ForgotPasswordPage() {
     return (
       <AuthPageFrame title={t("auth.forgotPasswordTitle")}>
         <div className="flex flex-col gap-3">
-          <p className="text-sm leading-6 text-muted-foreground">
+          <p className="text-sm leading-6 text-tone-ink-muted">
             {t("auth.forgotPasswordSent")}
           </p>
           <Link
-            className="text-sm font-medium text-brand-600 underline-offset-4 hover:underline"
+            className="tone-focus w-fit rounded-[var(--tone-radius-sm)] text-sm font-medium text-tone-accent-ink underline-offset-4 hover:underline"
             to="/login"
           >
             {t("auth.signIn")}
@@ -62,63 +65,85 @@ export function ForgotPasswordPage() {
       description={t("auth.forgotPasswordDescription")}
       title={t("auth.forgotPasswordTitle")}
     >
-      {/* Gate on success, not just falsy: while the status is in flight the
-          banner must stay hidden, otherwise self-hosted instances flash it
-          and yank the form upward when email turns out to be configured. */}
-      {statusQuery.isSuccess && !emailProviderEnabled && (
-        <p className="mb-4 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-800 dark:text-amber-200">
-          {t("auth.forgotPasswordSelfHostHint")}{" "}
-          <Link className="underline underline-offset-4" to="/recover">
-            {t("auth.forgotPasswordRecoverLink")}
-          </Link>
-        </p>
+      {statusQuery.isPending && (
+        <div aria-hidden="true" className="flex flex-col gap-4">
+          <Skeleton className="h-4 w-24" />
+          <Skeleton className="h-9 w-full" />
+          <Skeleton className="h-9 w-full" />
+        </div>
       )}
-      <form
-        className="flex flex-col gap-4"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (!emailProviderEnabled) return;
-          void handleSubmit();
-        }}
-      >
-        <label
-          className="flex flex-col gap-1.5 text-sm font-medium"
-          htmlFor="forgot-password-email"
-        >
-          {t("auth.email")}
-          <Input
-            autoComplete="email"
-            disabled={isSubmitting || !emailProviderEnabled}
-            id="forgot-password-email"
-            required
-            type="email"
-            value={email}
-            onChange={(event) => setEmail(event.target.value)}
-          />
-        </label>
-        {formError && (
-          <p className="rounded-lg border border-destructive/30 bg-destructive/8 px-3 py-2 text-sm text-destructive">
-            {formError}
+      {statusQuery.isError && (
+        <Alert variant="destructive">
+          <div className="flex flex-col gap-2">
+            <span>{t("auth.statusUnavailable")}</span>
+            <Button
+              className="w-fit"
+              disabled={statusQuery.isFetching}
+              size="sm"
+              type="button"
+              variant="outline"
+              onClick={() => void statusQuery.refetch()}
+            >
+              {t("common.retry")}
+            </Button>
+          </div>
+        </Alert>
+      )}
+      {statusQuery.isSuccess && !emailProviderEnabled && (
+        <div className="flex flex-col gap-4" role="status">
+          <Alert variant="warning">
+            {t("auth.forgotPasswordSelfHostHint")}
+          </Alert>
+          <Button render={<Link to="/recover" />} variant="brand">
+            {t("auth.forgotPasswordRecoverLink")}
+          </Button>
+          <p className="text-center text-sm">
+            <Link
+              className="tone-focus rounded-[var(--tone-radius-sm)] text-tone-ink-muted underline-offset-4 hover:text-tone-ink hover:underline"
+              to="/login"
+            >
+              {t("auth.signIn")}
+            </Link>
           </p>
-        )}
-        <Button
-          disabled={isSubmitting || !emailProviderEnabled}
-          type="submit"
-          variant="brand"
+        </div>
+      )}
+      {statusQuery.isSuccess && emailProviderEnabled && (
+        <form
+          className="flex flex-col gap-4"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void handleSubmit();
+          }}
         >
-          {isSubmitting
-            ? t("auth.forgotPasswordSending")
-            : t("auth.forgotPasswordSubmit")}
-        </Button>
-        <p className="text-center text-sm">
-          <Link
-            className="text-muted-foreground underline-offset-4 hover:underline"
-            to="/login"
+          <label
+            className="tone-field flex flex-col gap-1.5 text-sm font-medium text-tone-ink-secondary"
+            htmlFor="forgot-password-email"
           >
-            {t("auth.signIn")}
-          </Link>
-        </p>
-      </form>
+            {t("auth.email")}
+            <Input
+              autoComplete="email"
+              disabled={isSubmitting}
+              id="forgot-password-email"
+              required
+              type="email"
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
+            />
+          </label>
+          {formError && <Alert variant="destructive">{formError}</Alert>}
+          <Button loading={isSubmitting} type="submit" variant="brand">
+            {t("auth.forgotPasswordSubmit")}
+          </Button>
+          <p className="text-center text-sm">
+            <Link
+              className="tone-focus rounded-[var(--tone-radius-sm)] text-tone-ink-muted underline-offset-4 hover:text-tone-ink hover:underline"
+              to="/login"
+            >
+              {t("auth.signIn")}
+            </Link>
+          </p>
+        </form>
+      )}
     </AuthPageFrame>
   );
 }

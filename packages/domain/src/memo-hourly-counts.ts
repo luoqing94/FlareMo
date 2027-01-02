@@ -17,6 +17,7 @@
  */
 import { type FlareMoDb, memoHourlyCounts, memos } from "@flaremo/db";
 import { and, eq, gte, isNotNull, lte, sql } from "drizzle-orm";
+import { notComment } from "./memo-comment-filter";
 
 /**
  * Rows per bulk-insert statement in the recalibration.
@@ -124,23 +125,6 @@ export function adjustmentForMemoTransition(
   const map = new Map<string, HourlyCountAdjustment>();
   if (fromKey) addTo(map, before.userId, fromHour, fromKey, -1);
   if (toKey && toHour) addTo(map, after.userId, toHour, toKey, 1);
-  return [...map.values()].filter((row) =>
-    Object.values(row.deltas).some((value) => value !== 0),
-  );
-}
-
-/** Merge several adjustment lists so one batch statement serves one bucket. */
-export function mergeAdjustments(
-  lists: Array<HourlyCountAdjustment[]>,
-): HourlyCountAdjustment[] {
-  const map = new Map<string, HourlyCountAdjustment>();
-  for (const list of lists) {
-    for (const row of list) {
-      addTo(map, row.userId, row.utcHour, "normal", row.deltas.normal);
-      addTo(map, row.userId, row.utcHour, "archived", row.deltas.archived);
-      addTo(map, row.userId, row.utcHour, "trashed", row.deltas.trashed);
-    }
-  }
   return [...map.values()].filter((row) =>
     Object.values(row.deltas).some((value) => value !== 0),
   );
@@ -378,10 +362,12 @@ async function rebuildHourlyCounts(
         ),
     })
     .from(memos)
+    // Comments live under their parent and are never counted (see
+    // createMemoComment); the rebuild must agree or it would re-add them.
     .where(
       scope
-        ? and(scope, isNotNull(memos.createdAt))
-        : isNotNull(memos.createdAt),
+        ? and(scope, isNotNull(memos.createdAt), notComment())
+        : and(isNotNull(memos.createdAt), notComment()),
     )
     .groupBy(memos.userId, sql`substr(${memos.createdAt}, 1, 13)`);
 

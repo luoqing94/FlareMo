@@ -5,42 +5,30 @@
  * null and the caller uploads the original file, and an encode that does not
  * actually shrink the payload is discarded.
  */
+import {
+  THUMBNAIL_CONTENT_TYPE,
+  THUMBNAIL_LONG_EDGE,
+} from "@flaremo/contracts/constants";
 import { supportsWebpEncode } from "./capabilities";
+import {
+  MAX_COMPRESSION_INPUT_BYTES,
+  MAX_UPLOAD_BYTES,
+  MIN_COMPRESSIBLE_IMAGE_BYTES,
+  SKIP_IMAGE_TYPES,
+  shouldCompressImage,
+} from "./eligibility";
 
-const MIN_COMPRESSIBLE_IMAGE_BYTES = 100 * 1024;
+export { MAX_COMPRESSION_INPUT_BYTES, MAX_UPLOAD_BYTES, shouldCompressImage };
+
 const MAX_LONG_EDGE = 2560;
 // iOS Safari silently fails (blank canvas) above this area; stay below it.
 const MAX_CANVAS_AREA = 16_000_000;
 const WEBP_QUALITY = 0.82;
+/** Thumbnails are card-sized previews; 0.7 is indistinguishable at that size. */
+const THUMBNAIL_QUALITY = 0.7;
 // A 2560px encode is normally well under a second even on a slow phone; this
 // only exists so a missing toBlob callback cannot stall the upload forever.
 const WEBP_ENCODE_TIMEOUT_MS = 10_000;
-
-/**
- * The Worker's own attachment cap (apps/worker/src/attachment-http.ts
- * MAX_ATTACHMENT_BYTES). Duplicated rather than imported: this module is
- * client code and the Worker constant drags the whole server module in.
- */
-export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
-
-/**
- * Largest input we will try to transcode. The cap is about memory, not
- * policy: the pipeline holds the whole source (and, for audio, its decoded
- * PCM) at once, and a file admitted here can be several times its own size in
- * decoded pixels or samples. Past this the original is uploaded untouched and
- * the server's own cap produces the error. 64 MiB comfortably covers a
- * one-hour 16 kHz WAV (~115 MB decoded, under the audio budget) and any phone
- * photo, while refusing to buffer a multi-hundred-megabyte file on a mobile
- * tab.
- */
-export const MAX_COMPRESSION_INPUT_BYTES = 64 * 1024 * 1024;
-
-const SKIP_IMAGE_TYPES = new Set([
-  "image/gif", // canvas drops animation frames
-  "image/svg+xml", // rasterizing destroys the vector
-  "image/webp", // already the target format
-  "image/avif", // already more efficient than WebP
-]);
 
 /**
  * Swaps a file name's extension. Shared with the audio pipeline, which renames
@@ -50,17 +38,6 @@ export function withExtension(name: string, extension: string): string {
   const dot = name.lastIndexOf(".");
   const base = dot > 0 ? name.slice(0, dot) : name;
   return `${base}.${extension}`;
-}
-
-export function shouldCompressImage(
-  file: File,
-  minBytes = MIN_COMPRESSIBLE_IMAGE_BYTES,
-): boolean {
-  const type = file.type.toLowerCase();
-  if (!type.startsWith("image/")) return false;
-  if (SKIP_IMAGE_TYPES.has(type)) return false;
-  if (file.size < minBytes) return false;
-  return true;
 }
 
 type DrawableSource = ImageBitmap | HTMLImageElement | HTMLCanvasElement;
@@ -258,4 +235,49 @@ export async function prepareAvatarFile(file: File): Promise<File> {
     minBytes: 0,
   });
   return compressed ?? file;
+}
+
+/**
+ * Timeline thumbnail for an image upload.
+ *
+ * The timeline used to render the full-resolution upload in every card: a
+ * phone photo at 2560px is several hundred KB, and a page of twenty of them
+ * pulled tens of megabytes for images shown a few hundred pixels wide. This
+ * produces a `THUMBNAIL_LONG_EDGE`-pixel WebP that the Worker stores next to
+ * the original, so the card fetches a few KB while the lightbox still opens
+ * the untouched original.
+ *
+ * Returns null whenever a thumbnail is pointless or impossible — the caller
+ * then omits the part and cards fall back to the original. Same contract as
+ * the compression pipeline: decoration, never a contract.
+ */
+export async function createThumbnail(file: File): Promise<File | null> {
+  const type = file.type.toLowerCase();
+  if (!type.startsWith("image/")) return null;
+  if (SKIP_IMAGE_TYPES.has(type)) return null;
+  if (file.size > MAX_COMPRESSION_INPUT_BYTES) return null;
+  if (!supportsWebpEncode()) return null;
+
+  const source = await decodeOriented(file).catch(() => null);
+  if (!source) return null;
+  try {
+    const { width, height } = sourceDimensions(source);
+    if (!width || !height) return null;
+    // Already small enough to serve as its own preview.
+    if (Math.max(width, height) <= THUMBNAIL_LONG_EDGE) return null;
+    const scale = THUMBNAIL_LONG_EDGE / Math.max(width, height);
+    const targetWidth = Math.max(1, Math.round(width * scale));
+    const targetHeight = Math.max(1, Math.round(height * scale));
+    const canvas = drawScaled(source, width, height, targetWidth, targetHeight);
+    if (!canvas) return null;
+    const blob = await canvasToWebpBlob(canvas, THUMBNAIL_QUALITY);
+    if (!blob || blob.size === 0) return null;
+    return new File([blob], withExtension(file.name, "webp"), {
+      type: THUMBNAIL_CONTENT_TYPE,
+    });
+  } catch {
+    return null;
+  } finally {
+    releaseSource(source);
+  }
 }

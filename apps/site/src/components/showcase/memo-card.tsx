@@ -1,23 +1,24 @@
 import { MoreHorizontal } from "lucide-react";
-import { AnimatePresence, motion } from "motion/react";
+import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import type { Memo, ShowcaseDevice } from "./fixtures";
 
 const CARD_CLASS: Record<ShowcaseDevice, string> = {
   desktop:
-    "rounded-2xl border bg-surface p-4 sm:p-5 space-y-2.5 transition-all duration-300 relative",
+    "tone-card rounded-[var(--tone-radius-lg)] bg-tone-surface p-4 sm:p-5 space-y-2.5 transition-[box-shadow,background-color] duration-[var(--tone-dur-control)] ease-[var(--tone-ease-out)] relative",
   mobile:
-    "rounded-2xl border bg-surface p-3 space-y-2 text-xs transition-all duration-300",
+    "tone-card rounded-[var(--tone-radius-lg)] bg-tone-surface p-3 space-y-2 transition-[box-shadow,background-color] duration-[var(--tone-dur-control)] ease-[var(--tone-ease-out)]",
 };
 
 const HIGHLIGHT_CLASS: Record<ShowcaseDevice, string> = {
-  desktop: "border-signal/60 ring-2 ring-signal/20 bg-signal/5 shadow-md",
-  mobile: "border-signal/60 ring-2 ring-signal/20 bg-signal/5",
+  desktop:
+    "ring-2 ring-tone-ring shadow-[var(--tone-shadow-border),var(--tone-shadow-md)]",
+  mobile: "ring-2 ring-tone-ring",
 };
 
 const REST_CLASS: Record<ShowcaseDevice, string> = {
-  desktop: "border-line/70 shadow-2xs hover:border-line",
-  mobile: "border-line/70 shadow-2xs",
+  desktop: "shadow-[var(--tone-shadow-border),var(--tone-shadow-xs)]",
+  mobile: "shadow-[var(--tone-shadow-border),var(--tone-shadow-xs)]",
 };
 
 const META_GROUP_CLASS: Record<ShowcaseDevice, string> = {
@@ -27,36 +28,40 @@ const META_GROUP_CLASS: Record<ShowcaseDevice, string> = {
 
 const DOT_CLASS: Record<ShowcaseDevice, string> = {
   desktop:
-    "size-4.5 rounded-full border-2 border-zinc-300 dark:border-zinc-700 bg-zinc-100 dark:bg-zinc-800 shrink-0",
+    "size-4 rounded-[var(--tone-radius-pill)] border border-tone-border-strong bg-tone-subtle shrink-0",
   mobile:
-    "size-3.5 rounded-full border border-zinc-300 dark:border-zinc-700 bg-zinc-100 dark:bg-zinc-800 shrink-0",
+    "size-3.5 rounded-[var(--tone-radius-pill)] border border-tone-border-strong bg-tone-subtle shrink-0",
 };
 
 const TIME_CLASS: Record<ShowcaseDevice, string> = {
-  desktop: "text-xs text-mist font-medium",
-  mobile: "text-xs text-mist",
+  desktop: "text-[length:var(--tone-text-xs)] text-tone-ink-muted font-medium",
+  mobile: "text-[length:var(--tone-text-xs)] text-tone-ink-muted font-normal",
 };
 
 const MENU_ICON_CLASS: Record<ShowcaseDevice, string> = {
-  desktop: "size-3.5 text-fog",
-  mobile: "size-3 text-fog",
+  desktop: "size-3.5 text-tone-ink-faint",
+  mobile: "size-3 text-tone-ink-faint",
 };
 
 const TITLE_CLASS: Record<ShowcaseDevice, string> = {
-  desktop: "text-sm sm:text-base font-bold text-ink tracking-tight",
-  mobile: "font-bold text-ink text-xs line-clamp-1",
+  desktop:
+    "text-[length:var(--tone-text-base)] font-semibold text-tone-ink tracking-[var(--tone-tracking-heading)]",
+  mobile:
+    "font-semibold text-tone-ink text-[length:var(--tone-text-sm)] line-clamp-1",
 };
 
 const CONTENT_CLASS: Record<ShowcaseDevice, string> = {
-  desktop: "text-xs sm:text-sm text-ink leading-relaxed whitespace-pre-line",
-  mobile: "text-xs text-mist line-clamp-2 leading-relaxed",
+  desktop:
+    "text-[length:var(--tone-text-caption)] text-tone-ink leading-[var(--tone-leading-normal)] whitespace-pre-line",
+  mobile:
+    "text-[length:var(--tone-text-sm)] text-tone-ink-secondary line-clamp-2 leading-[var(--tone-leading-normal)]",
 };
 
 const QUOTE_CLASS: Record<ShowcaseDevice, string> = {
   desktop:
-    "rounded-r-xl border-l-2 border-signal bg-signal/10 p-3 text-xs text-ink leading-relaxed",
+    "rounded-e-[var(--tone-radius-md)] border-s-2 border-tone-primary bg-tone-subtle p-3 text-[length:var(--tone-text-sm)] text-tone-ink-secondary leading-[var(--tone-leading-normal)]",
   mobile:
-    "border-l-2 border-signal/70 pl-2 text-xs text-ink/80 bg-wash/60 py-1 rounded-r-md",
+    "rounded-e-[var(--tone-radius-sm)] border-s-2 border-tone-primary bg-tone-subtle ps-2.5 pe-2 py-1.5 text-[length:var(--tone-text-xs)] text-tone-ink-secondary",
 };
 
 type MemoCardProps = {
@@ -64,6 +69,7 @@ type MemoCardProps = {
   variant: ShowcaseDevice;
   isHighlighted: boolean;
   recordPrefix: string;
+  onTagClick?: (tag: string) => void;
 };
 
 /** 桌面 / 手机共用的笔记卡（密度、排版与标签行样式由 variant 决定） */
@@ -72,31 +78,20 @@ export function MemoCard({
   variant,
   isHighlighted,
   recordPrefix,
+  onTagClick,
 }: MemoCardProps) {
   const isMobile = variant === "mobile";
 
   return (
-    <motion.article
-      layout
-      initial={
-        isMobile
-          ? { opacity: 0, y: -16, scale: 0.97 }
-          : { opacity: 0, y: -20, scale: 0.96 }
-      }
-      animate={{
-        opacity: 1,
-        y: 0,
-        scale: 1,
-        transition: {
-          type: "spring",
-          stiffness: 350,
-          damping: 25,
-        },
-      }}
-      exit={{ opacity: 0, scale: 0.9 }}
+    <article
       className={cn(
         CARD_CLASS[variant],
-        isHighlighted ? HIGHLIGHT_CLASS[variant] : REST_CLASS[variant],
+        isHighlighted
+          ? cn(
+              HIGHLIGHT_CLASS[variant],
+              "motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-top-2 motion-safe:duration-200",
+            )
+          : REST_CLASS[variant],
       )}
     >
       {/* 卡片头部 */}
@@ -105,27 +100,14 @@ export function MemoCard({
           <span className={DOT_CLASS[variant]} />
           <span className={TIME_CLASS[variant]}>{memo.timeLabel}</span>
         </div>
-        {isMobile ? (
-          <MoreHorizontal
-            aria-hidden="true"
-            className={MENU_ICON_CLASS.mobile}
-          />
-        ) : (
-          <div className="flex items-center gap-2">
-            <MoreHorizontal
-              aria-hidden="true"
-              className={MENU_ICON_CLASS.desktop}
-            />
-          </div>
-        )}
+        <MoreHorizontal
+          aria-hidden="true"
+          className={MENU_ICON_CLASS[variant]}
+        />
       </div>
 
       {/* 笔记标题 */}
-      {isMobile ? (
-        <div className={TITLE_CLASS.mobile}>{memo.title}</div>
-      ) : (
-        <h3 className={TITLE_CLASS.desktop}>{memo.title}</h3>
-      )}
+      <div className={TITLE_CLASS[variant]}>{memo.title}</div>
 
       {/* 笔记内容 */}
       <p className={CONTENT_CLASS[variant]}>{memo.content}</p>
@@ -135,44 +117,45 @@ export function MemoCard({
         <div className={QUOTE_CLASS[variant]}>{memo.quote}</div>
       ) : null}
 
-      {/* 标签行 */}
-      {memo.tags.length > 0 &&
-        (isMobile ? (
-          <div className="flex flex-wrap gap-1 pt-1 border-t border-line/40">
-            {memo.tags.map((t) => (
-              <span
-                key={t}
-                className="rounded-full bg-flame-50 dark:bg-flame-950/50 px-2 py-0.5 text-xs text-flame-600 dark:text-flame-400 font-medium"
-              >
-                #{t}
-              </span>
-            ))}
-          </div>
-        ) : (
-          <div className="text-xs text-signal-ink font-medium">
-            {memo.tags.map((t) => `#${t}`).join(" ")}
-          </div>
-        ))}
+      {/* 标签行（移动端直接显示；桌面端收在底栏，避免卡片内重复两遍） */}
+      {isMobile && memo.tags.length > 0 && (
+        <div className="flex flex-wrap gap-1 border-t border-tone-border pt-1.5">
+          {memo.tags.map((t) => (
+            <Badge
+              key={t}
+              variant="secondary"
+              className="cursor-pointer border-0 bg-tone-subtle px-2 py-0.5 text-[length:var(--tone-text-xs)] font-medium text-tone-ink-secondary hover:bg-tone-hover hover:text-tone-ink"
+              render={<button type="button" onClick={() => onTagClick?.(t)} />}
+            >
+              #{t}
+            </Badge>
+          ))}
+        </div>
+      )}
 
       {/* 卡片底部操作栏（仅桌面端） */}
       {!isMobile && (
-        <div className="flex items-center justify-between pt-1 border-t border-line/40 text-xs text-fog font-mono">
+        <div className="flex items-center justify-between border-t border-tone-border pt-2 font-sans tone-tabular text-[length:var(--tone-text-xs)] text-tone-ink-muted">
           <span>
             {recordPrefix} {memo.orderNumber}
           </span>
-          <div className="flex gap-1.5">
+          <div className="flex flex-wrap gap-1.5">
             {memo.tags.map((t) => (
-              <span
+              <Badge
                 key={t}
-                className="rounded-full bg-soft-surface px-2 py-0.5 text-xs text-mist"
+                variant="secondary"
+                className="cursor-pointer border-0 bg-tone-subtle px-2 py-0.5 text-[length:var(--tone-text-xs)] font-normal text-tone-ink-secondary hover:bg-tone-hover hover:text-tone-ink"
+                render={
+                  <button type="button" onClick={() => onTagClick?.(t)} />
+                }
               >
                 #{t}
-              </span>
+              </Badge>
             ))}
           </div>
         </div>
       )}
-    </motion.article>
+    </article>
   );
 }
 
@@ -181,28 +164,54 @@ type MemoCardListProps = {
   variant: ShowcaseDevice;
   lastSyncedId: string | null;
   recordPrefix: string;
+  emptyTitle?: string;
+  emptyResetLabel?: string;
+  onReset?: () => void;
+  onTagClick?: (tag: string) => void;
 };
 
-/** 笔记流容器：两端的卡片间距不同，其余交给 MemoCard */
+/** 笔记流容器：两端的卡片间距不同，空态提供一键复位出口 */
 export function MemoCardList({
   memos,
   variant,
   lastSyncedId,
   recordPrefix,
+  emptyTitle,
+  emptyResetLabel,
+  onReset,
+  onTagClick,
 }: MemoCardListProps) {
+  if (memos.length === 0) {
+    return (
+      <div className="tone-card flex flex-col items-center justify-center gap-3 rounded-[var(--tone-radius-lg)] bg-tone-surface px-4 py-10 text-center">
+        <p className="text-[length:var(--tone-text-sm)] text-tone-ink-secondary">
+          {emptyTitle}
+        </p>
+        {onReset && emptyResetLabel ? (
+          <button
+            type="button"
+            onClick={onReset}
+            className="tone-btn tone-focus tone-touch-target cursor-pointer rounded-[var(--tone-radius-pill)] border border-[var(--tone-border-control)] bg-tone-surface px-3.5 py-1.5 text-[length:var(--tone-text-xs)] font-medium text-tone-ink transition-colors duration-[var(--tone-dur-micro)] hover:bg-tone-hover"
+          >
+            {emptyResetLabel}
+          </button>
+        ) : null}
+      </div>
+    );
+  }
+
   return (
     <div className={variant === "mobile" ? "space-y-2.5" : "space-y-3"}>
-      <AnimatePresence initial={false}>
-        {memos.map((memo) => (
-          <MemoCard
-            key={memo.id}
-            memo={memo}
-            variant={variant}
-            isHighlighted={memo.id === lastSyncedId}
-            recordPrefix={recordPrefix}
-          />
-        ))}
-      </AnimatePresence>
+      {memos.map((memo) => (
+        <MemoCard
+          key={memo.id}
+          memo={memo}
+          variant={variant}
+          isHighlighted={memo.id === lastSyncedId}
+          recordPrefix={recordPrefix}
+          onTagClick={onTagClick}
+        />
+      ))}
     </div>
   );
 }

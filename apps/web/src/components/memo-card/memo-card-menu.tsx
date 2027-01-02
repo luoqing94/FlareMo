@@ -26,6 +26,7 @@ import {
   DropdownMenuContent,
   DropdownMenuGroup,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useI18n } from "@/i18n";
@@ -41,6 +42,7 @@ const ShareImageDialog = lazy(() =>
 type MemoCardMenuProps = {
   memo: Memo;
   id: string;
+  isEditing?: boolean;
   isTrashed: boolean;
   canManage: boolean;
   canGovern: boolean;
@@ -65,6 +67,7 @@ type MemoCardMenuProps = {
 export function MemoCardMenu({
   memo,
   id,
+  isEditing = false,
   isTrashed,
   canManage,
   canGovern,
@@ -93,7 +96,7 @@ export function MemoCardMenu({
             render={
               <Button
                 aria-label={t("common.actions")}
-                className="opacity-100 motion-safe:transition-opacity md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100"
+                className="text-tone-ink-muted opacity-100 hover:text-tone-ink motion-safe:transition-opacity md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100 md:data-[popup-open]:opacity-100"
                 size="icon-sm"
                 variant="ghost"
               >
@@ -128,7 +131,10 @@ export function MemoCardMenu({
               <>
                 {canManage && (
                   <DropdownMenuGroup>
-                    <DropdownMenuItem onClick={onStartEditing}>
+                    <DropdownMenuItem
+                      disabled={isEditing}
+                      onClick={onStartEditing}
+                    >
                       <Edit3Icon />
                       {t("common.edit")}
                     </DropdownMenuItem>
@@ -161,6 +167,7 @@ export function MemoCardMenu({
                     </DropdownMenuItem>
                   </DropdownMenuGroup>
                 )}
+                {canManage && canGovern && <DropdownMenuSeparator />}
                 {canGovern && (
                   <DropdownMenuGroup>
                     <DropdownMenuItem onClick={() => onArchive(id)}>
@@ -198,9 +205,7 @@ export function MemoCardMenu({
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
-              <AlertDialogCancel variant="ghost">
-                {t("common.cancel")}
-              </AlertDialogCancel>
+              <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
               <AlertDialogAction
                 variant="destructive"
                 onClick={() => void onHardDelete(id)}

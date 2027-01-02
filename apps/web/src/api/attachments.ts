@@ -1,4 +1,3 @@
-import { prepareUploadFile } from "@/lib/upload-compression";
 import { apiRequest } from "./client";
 import type { Attachment } from "./types";
 
@@ -58,7 +57,10 @@ export async function uploadAttachment(input: {
   clientId?: string;
 }) {
   // Uploads go through the compression pipeline last (settings-gated, never
-  // throws): probes below must read the actual bytes being uploaded.
+  // throws): probes below must read the actual bytes being uploaded. Loaded on
+  // demand so canvas/audio compression helpers stay out of the `/` entry chunk.
+  const { createThumbnail, prepareUploadFile } =
+    await import("@/lib/upload-compression");
   const file = await prepareUploadFile(input.file);
   const formData = new FormData();
   formData.set("file", file);
@@ -79,6 +81,13 @@ export async function uploadAttachment(input: {
   if (dimensions) {
     formData.set("width", String(dimensions.width));
     formData.set("height", String(dimensions.height));
+  }
+  // Best-effort card preview, generated from the bytes actually being uploaded
+  // (i.e. after compression). A null result omits the part and the timeline
+  // falls back to the original URL.
+  const thumbnail = await createThumbnail(file).catch(() => null);
+  if (thumbnail) {
+    formData.set("thumbnail", thumbnail);
   }
   return apiRequest<Attachment>("/api/v1/attachments", {
     method: "POST",

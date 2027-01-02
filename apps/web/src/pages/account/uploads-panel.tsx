@@ -1,6 +1,10 @@
 import { AudioLinesIcon, ImageIcon } from "lucide-react";
 import { useState } from "react";
 import { InfoTip } from "@/components/info-tip";
+import {
+  SettingsRow,
+  SettingsSectionGroup,
+} from "@/components/settings-section";
 import { Switch } from "@/components/ui/switch";
 import { useI18n } from "@/i18n";
 import {
@@ -9,7 +13,6 @@ import {
   setAudioCompressionEnabled,
   setImageCompressionEnabled,
 } from "@/lib/upload-settings";
-import { SettingsRow, SettingsSectionGroup } from "./apple-settings-ui";
 
 export function UploadsPanel() {
   const { t } = useI18n();
@@ -21,18 +24,17 @@ export function UploadsPanel() {
   );
 
   return (
-    <div className="flex flex-col gap-5">
+    <div className="tone-stack flex flex-col gap-5">
       <SettingsSectionGroup>
         <SettingsRow
           icon={ImageIcon}
-          label={
-            <div className="flex items-center gap-1.5">
-              <span>{t("uploads.imageCompression")}</span>
-              <InfoTip text={t("uploads.imageCompressionDescription")} />
-            </div>
+          label={t("uploads.imageCompression")}
+          labelSuffix={
+            <InfoTip text={t("uploads.imageCompressionDescription")} />
           }
           action={
             <Switch
+              aria-label={t("uploads.imageCompression")}
               checked={imageCompression}
               onCheckedChange={(checked) => {
                 setImageCompressionState(checked);
@@ -43,14 +45,13 @@ export function UploadsPanel() {
         />
         <SettingsRow
           icon={AudioLinesIcon}
-          label={
-            <div className="flex items-center gap-1.5">
-              <span>{t("uploads.audioCompression")}</span>
-              <InfoTip text={t("uploads.audioCompressionDescription")} />
-            </div>
+          label={t("uploads.audioCompression")}
+          labelSuffix={
+            <InfoTip text={t("uploads.audioCompressionDescription")} />
           }
           action={
             <Switch
+              aria-label={t("uploads.audioCompression")}
               checked={audioCompression}
               onCheckedChange={(checked) => {
                 setAudioCompressionState(checked);

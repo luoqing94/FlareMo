@@ -1,7 +1,6 @@
-import { Loader2Icon } from "lucide-react";
 import type { AdminUser } from "@/api";
-import { InfoTip } from "@/components/info-tip";
 import { SecretRevealDialog } from "@/components/secret-reveal-dialog";
+import { Alert } from "@/components/ui/alert";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -21,6 +20,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Spinner } from "@/components/ui/spinner";
 import { useI18n } from "@/i18n";
 
 /**
@@ -32,11 +32,13 @@ import { useI18n } from "@/i18n";
 
 function DeleteUserDialog({
   deleteTarget,
+  deleteUserPending,
   handleDeleteUser,
   setDeleteTarget,
 }: {
   deleteTarget: AdminUser | null;
-  handleDeleteUser: (user: AdminUser) => Promise<void>;
+  deleteUserPending: boolean;
+  handleDeleteUser: (user: AdminUser) => Promise<boolean>;
   setDeleteTarget: (user: AdminUser | null) => void;
 }) {
   const { t } = useI18n();
@@ -44,6 +46,7 @@ function DeleteUserDialog({
     <AlertDialog
       open={deleteTarget !== null}
       onOpenChange={(open) => {
+        if (!open && deleteUserPending) return;
         if (!open) setDeleteTarget(null);
       }}
     >
@@ -51,19 +54,31 @@ function DeleteUserDialog({
         <AlertDialogHeader>
           <AlertDialogTitle>{t("admin.deleteUser")}</AlertDialogTitle>
           <AlertDialogDescription>
+            {deleteTarget && (
+              <span className="mb-1.5 block font-medium text-tone-ink">
+                {deleteTarget.name || deleteTarget.username}
+                {deleteTarget.email ? ` · ${deleteTarget.email}` : ""}
+              </span>
+            )}
             {t("admin.deleteConfirm")}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel variant="ghost">
+          <AlertDialogCancel disabled={deleteUserPending}>
             {t("common.cancel")}
           </AlertDialogCancel>
           <AlertDialogAction
+            disabled={deleteUserPending}
             variant="destructive"
-            onClick={() => {
-              if (deleteTarget) void handleDeleteUser(deleteTarget);
+            onClick={(event) => {
+              event.preventDefault();
+              if (!deleteTarget) return;
+              void handleDeleteUser(deleteTarget).then((deleted) => {
+                if (deleted) setDeleteTarget(null);
+              });
             }}
           >
+            {deleteUserPending && <Spinner data-icon="inline-start" />}
             {t("admin.deleteUser")}
           </AlertDialogAction>
         </AlertDialogFooter>
@@ -101,14 +116,14 @@ function CreateUserDialog({
           <DialogTitle>{t("admin.createUser")}</DialogTitle>
         </DialogHeader>
         <form
-          className="flex flex-col gap-3"
+          className="tone-stack flex flex-col gap-3"
           onSubmit={(event) => {
             event.preventDefault();
             void handleCreateUser();
           }}
         >
           <label
-            className="flex flex-col gap-1.5 text-sm font-medium"
+            className="tone-field flex flex-col gap-1.5 text-sm font-medium text-tone-ink-secondary"
             htmlFor="admin-name"
           >
             {t("auth.displayName")}
@@ -124,7 +139,7 @@ function CreateUserDialog({
             />
           </label>
           <label
-            className="flex flex-col gap-1.5 text-sm font-medium"
+            className="tone-field flex flex-col gap-1.5 text-sm font-medium text-tone-ink-secondary"
             htmlFor="admin-email"
           >
             {t("auth.email")}
@@ -139,15 +154,10 @@ function CreateUserDialog({
               onChange={(event) => setEmail(event.target.value)}
             />
           </label>
-          <p className="flex items-center gap-1 text-xs leading-5 text-muted-foreground">
-            <InfoTip text={t("admin.activationDescription")} />
-            <span className="sr-only">{t("admin.activationDescription")}</span>
+          <p className="text-[13px] leading-5 text-tone-ink-muted">
+            {t("admin.activationDescription")}
           </p>
-          {createError && (
-            <p className="rounded-lg border border-destructive/30 bg-destructive/8 px-3 py-2 text-sm text-destructive">
-              {createError}
-            </p>
-          )}
+          {createError && <Alert variant="destructive">{createError}</Alert>}
           <DialogFooter>
             <Button
               disabled={createUserMutation.isPending}
@@ -157,16 +167,8 @@ function CreateUserDialog({
             >
               {t("common.cancel")}
             </Button>
-            <Button disabled={createUserMutation.isPending} type="submit">
-              {createUserMutation.isPending && (
-                <Loader2Icon
-                  className="animate-spin"
-                  data-icon="inline-start"
-                />
-              )}
-              {createUserMutation.isPending
-                ? t("admin.creatingUser")
-                : t("admin.createUser")}
+            <Button loading={createUserMutation.isPending} type="submit">
+              {t("admin.createUser")}
             </Button>
           </DialogFooter>
         </form>
@@ -194,7 +196,7 @@ function CreatedLinkDialog({
       copyLabelKey="admin.copyResetLink"
       description={t("admin.activationDescription")}
       onCopy={() => {
-        if (createdLink) void handleCopyResetLink(createdLink);
+        if (createdLink) handleCopyResetLink(createdLink);
       }}
       onOpenChange={(open) => {
         if (!open) setCreatedLink(null);
@@ -226,7 +228,7 @@ function ResetLinkDialog({
       copyLabelKey="admin.copyResetLink"
       description={t("admin.resetLinkDescription")}
       onCopy={() => {
-        if (resetLink) void handleCopyResetLink(resetLink);
+        if (resetLink) handleCopyResetLink(resetLink);
       }}
       onOpenChange={(open) => {
         if (!open) setResetLink(null);
@@ -246,9 +248,10 @@ export function UsersDialogs(props: {
   createdLink: string | null;
   resetLink: string | null;
   deleteTarget: AdminUser | null;
+  deleteUserPending: boolean;
   handleCopyResetLink: (link: string) => void;
   handleCreateUser: () => Promise<void>;
-  handleDeleteUser: (user: AdminUser) => Promise<void>;
+  handleDeleteUser: (user: AdminUser) => Promise<boolean>;
   setCreateError: (error: string | null) => void;
   setCreateOpen: (open: boolean) => void;
   setCreatedLink: (link: string | null) => void;
@@ -264,6 +267,7 @@ export function UsersDialogs(props: {
     <>
       <DeleteUserDialog
         deleteTarget={props.deleteTarget}
+        deleteUserPending={props.deleteUserPending}
         handleDeleteUser={props.handleDeleteUser}
         setDeleteTarget={props.setDeleteTarget}
       />

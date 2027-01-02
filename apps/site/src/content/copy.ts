@@ -1,26 +1,27 @@
 import { type Locale, normalizeLocale, type SupportedLocale } from "@/lib/seo";
 
+export type HeroFact = {
+  /** Short uppercase label above the value, e.g. "D1 storage". */
+  label: string;
+  /** The headline number or unit, kept short so the strip stays one line. */
+  value: string;
+  /** One quiet line of context under the value. */
+  detail: string;
+};
+
 export type HomeContent = {
-  heroEyebrow: string;
   heroTitleLine1: string;
   heroTitleLine2: string;
   heroSubtitle: string;
   primaryCta: string;
   secondaryCta: string;
-  statMemos: string;
-  statPhotos: string;
-  statServers: string;
-  statUptime: string;
-  featuresBadge: string;
+  heroFacts: HeroFact[];
   featuresHeading: string;
-  featuresSubtitle: string;
   features: Array<{
     title: string;
     description: string;
   }>;
-  comparisonBadge: string;
   comparisonHeading: string;
-  comparisonSubtitle: string;
   comparisonRows: Array<{
     label: string;
     cloudflare: string;
@@ -29,13 +30,16 @@ export type HomeContent = {
   }>;
   screenshotsHeading: string;
   screenshotsSubtitle: string;
-  faqBadge: string;
+  screenshotsAlt: {
+    light: string;
+    dark: string;
+    mobile: string;
+  };
   faqHeading: string;
   faqItems: Array<{
     q: string;
     a: string;
   }>;
-  ctaBadge: string;
   ctaHeading: string;
   ctaSubtitle: string;
   ctaButton: string;

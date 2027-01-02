@@ -1,5 +1,4 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Loader2Icon, MicIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
@@ -9,6 +8,11 @@ import {
   testVoiceSettings,
   type VoiceSettings,
 } from "@/api";
+import { QueryErrorState } from "@/components/query-error-state";
+import {
+  SettingsRow,
+  SettingsSectionGroup,
+} from "@/components/settings-section";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -29,13 +33,14 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { PasswordInput } from "@/components/ui/password-input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useI18n } from "@/i18n";
 import type { TranslationKey } from "@/i18n/key";
+import { errorMessage } from "@/lib/error";
 import { queryKeys } from "@/lib/query-keys";
-import { SettingsRow, SettingsSectionGroup } from "./apple-settings-ui";
 
 type CredentialField =
   | "appId"
@@ -47,6 +52,20 @@ type CredentialField =
   | "volcBoostingTable"
   | "volcCorrectTable"
   | "baseUrl";
+
+const VOICE_FIELD_KEYS: Record<
+  Exclude<CredentialField, "baseUrl">,
+  TranslationKey
+> = {
+  appId: "voiceSettings.appId",
+  secretId: "voiceSettings.secretId",
+  secretKey: "voiceSettings.secretKey",
+  apiKey: "voiceSettings.apiKey",
+  volcAppId: "voiceSettings.volcAppId",
+  volcAccessToken: "voiceSettings.volcAccessToken",
+  volcBoostingTable: "voiceSettings.volcBoostingTable",
+  volcCorrectTable: "voiceSettings.volcCorrectTable",
+};
 
 const TENCENT_FIELDS: CredentialField[] = ["appId", "secretId", "secretKey"];
 const VOLCENGINE_FIELDS: CredentialField[] = [
@@ -86,7 +105,7 @@ export function VoicePanel() {
   const [configDialogOpen, setConfigDialogOpen] = useState(false);
 
   const settingsQuery = useQuery({
-    queryKey: ["voice-settings"],
+    queryKey: queryKeys.voiceSettings,
     queryFn: getVoiceSettings,
   });
 
@@ -114,6 +133,7 @@ export function VoicePanel() {
     action: "save" | "test" | "delete" | "toggle",
     task: () => Promise<unknown>,
     success: string,
+    onErrorRollback?: () => void,
   ) {
     setBusy(true);
     setPendingAction(action);
@@ -132,7 +152,7 @@ export function VoicePanel() {
         baseUrl: "",
       });
       const value = await cache.fetchQuery({
-        queryKey: ["voice-settings"],
+        queryKey: queryKeys.voiceSettings,
         queryFn: getVoiceSettings,
         staleTime: 0,
       });
@@ -146,9 +166,13 @@ export function VoicePanel() {
       if (action === "save") {
         setConfigDialogOpen(false);
       }
-    } catch {
+      if (action === "delete") {
+        setConfirmDelete(false);
+      }
+    } catch (error) {
       if (!mounted.current) return;
-      toast.error(t("voiceSettings.error"));
+      onErrorRollback?.();
+      toast.error(errorMessage(error, t("voiceSettings.error")));
     } finally {
       if (mounted.current) {
         setBusy(false);
@@ -158,6 +182,7 @@ export function VoicePanel() {
   }
 
   const handleToggleEnabled = (nextEnabled: boolean) => {
+    const previousEnabled = enabled;
     setEnabled(nextEnabled);
     if (!config) return;
     void run(
@@ -171,7 +196,8 @@ export function VoicePanel() {
             model,
           },
         }),
-      nextEnabled ? t("voiceSettings.saved") : t("voiceSettings.saved"),
+      t("voiceSettings.saved"),
+      () => setEnabled(previousEnabled),
     );
   };
 
@@ -182,11 +208,13 @@ export function VoicePanel() {
   };
 
   const fieldLabel = (field: CredentialField) => {
-    if (provider === "minimax")
+    if (provider === "minimax") {
       return field === "apiKey"
         ? t("voiceSettings.minimaxApiKey")
         : t("voiceSettings.minimaxBaseUrl");
-    return t(`voiceSettings.${field}` as TranslationKey);
+    }
+    if (field === "baseUrl") return t("voiceSettings.minimaxBaseUrl");
+    return t(VOICE_FIELD_KEYS[field]);
   };
 
   const providerNames: Record<Provider, string> = {
@@ -198,17 +226,26 @@ export function VoicePanel() {
 
   if (!config && settingsQuery.isPending) {
     return (
-      <div className="flex flex-col gap-3 p-4">
-        <Skeleton className="h-12 w-full rounded-xl" />
-        <Skeleton className="h-28 w-full rounded-xl" />
+      <div className="tone-stack flex flex-col gap-3 p-4">
+        <Skeleton className="h-12 w-full rounded-[var(--tone-radius-lg)]" />
+        <Skeleton className="h-28 w-full rounded-[var(--tone-radius-lg)]" />
       </div>
+    );
+  }
+  // Without the stored settings the form would show defaults, so a failed
+  // load gets a retry instead of an editable-looking but wrong panel.
+  if (!config && settingsQuery.isError) {
+    return (
+      <QueryErrorState
+        isRetrying={settingsQuery.isFetching}
+        onRetry={() => void settingsQuery.refetch()}
+      />
     );
   }
 
   return (
-    <div className="flex flex-col gap-5">
+    <div className="tone-stack flex flex-col gap-5">
       <SettingsSectionGroup
-        title={t("voiceSettings.title")}
         footer={
           envManaged
             ? t("voiceSettings.envManaged")
@@ -218,10 +255,10 @@ export function VoicePanel() {
         }
       >
         <SettingsRow
-          icon={MicIcon}
           label={t("voiceSettings.enabled")}
           action={
             <Switch
+              aria-label={t("voiceSettings.enabled")}
               checked={enabled}
               disabled={editingDisabled}
               onCheckedChange={handleToggleEnabled}
@@ -237,15 +274,15 @@ export function VoicePanel() {
           }
         />
         <SettingsRow
-          label={t("voiceSettings.model")}
-          value={model || "—"}
+          label={t("voiceSettings.modelLabel")}
+          value={model || t("voiceSettings.modelDefault")}
           chevron={!editingDisabled}
           onClick={
             editingDisabled ? undefined : () => setConfigDialogOpen(true)
           }
         />
         <SettingsRow
-          label={t("voiceSettings.configured")}
+          label={t("voiceSettings.credentials")}
           value={
             envManaged
               ? t("settings.status.envManaged")
@@ -260,7 +297,7 @@ export function VoicePanel() {
         />
       </SettingsSectionGroup>
 
-      <SettingsSectionGroup title={t("common.actions")}>
+      <SettingsSectionGroup>
         <SettingsRow
           label={t("voiceSettings.test")}
           description={t("voiceSettings.testWarning")}
@@ -269,6 +306,7 @@ export function VoicePanel() {
               size="sm"
               variant="outline"
               disabled={busy || !config?.enabled || !config?.configured}
+              loading={pendingAction === "test"}
               onClick={() =>
                 void run(
                   "test",
@@ -277,13 +315,7 @@ export function VoicePanel() {
                 )
               }
             >
-              {pendingAction === "test" && (
-                <Loader2Icon
-                  className="animate-spin"
-                  data-icon="inline-start"
-                />
-              )}
-              {t("voiceSettings.test")}
+              {t("voiceSettings.testAction")}
             </Button>
           }
         />
@@ -297,7 +329,27 @@ export function VoicePanel() {
       </SettingsSectionGroup>
 
       {/* Progressive Disclosure: Configure Voice Dialog */}
-      <Dialog open={configDialogOpen} onOpenChange={setConfigDialogOpen}>
+      <Dialog
+        open={configDialogOpen}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen && config) {
+            setProvider(config.provider ?? "tencent");
+            setModel(config.model);
+            setFields({
+              appId: "",
+              secretId: "",
+              secretKey: "",
+              apiKey: "",
+              volcAppId: "",
+              volcAccessToken: "",
+              volcBoostingTable: "",
+              volcCorrectTable: "",
+              baseUrl: "",
+            });
+          }
+          setConfigDialogOpen(nextOpen);
+        }}
+      >
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>{t("voiceSettings.configure")}</DialogTitle>
@@ -307,7 +359,7 @@ export function VoicePanel() {
           </DialogHeader>
 
           <form
-            className="flex flex-col gap-4"
+            className="tone-stack flex flex-col gap-4"
             onSubmit={(event) => {
               event.preventDefault();
               if (!config) return;
@@ -330,7 +382,7 @@ export function VoicePanel() {
               );
             }}
           >
-            <div className="flex flex-col gap-1.5 text-sm font-medium">
+            <div className="tone-field flex flex-col gap-1.5 text-sm font-medium text-tone-ink-secondary">
               <span>{t("voiceSettings.provider")}</span>
               <ToggleGroup
                 variant="outline"
@@ -367,7 +419,7 @@ export function VoicePanel() {
             </div>
 
             <label
-              className="flex flex-col gap-1.5 text-sm font-medium"
+              className="tone-field flex flex-col gap-1.5 text-sm font-medium text-tone-ink-secondary"
               htmlFor="voice-model"
             >
               {t("voiceSettings.model")}
@@ -390,22 +442,35 @@ export function VoicePanel() {
                   : (["apiKey"] as const)
             ).map((field) => (
               <label
-                className="flex flex-col gap-1.5 text-sm font-medium"
+                className="tone-field flex flex-col gap-1.5 text-sm font-medium text-tone-ink-secondary"
                 key={field}
                 htmlFor={`voice-${field}`}
               >
                 {fieldLabel(field)}
-                <Input
-                  autoComplete={field === "baseUrl" ? "off" : "new-password"}
-                  disabled={editingDisabled}
-                  id={`voice-${field}`}
-                  placeholder={previewFor(field)}
-                  type={field === "baseUrl" ? "text" : "password"}
-                  value={fields[field]}
-                  onChange={(event) =>
-                    setFields({ ...fields, [field]: event.target.value })
-                  }
-                />
+                {field === "baseUrl" ? (
+                  <Input
+                    autoComplete="off"
+                    disabled={editingDisabled}
+                    id={`voice-${field}`}
+                    placeholder={previewFor(field)}
+                    type="text"
+                    value={fields[field]}
+                    onChange={(event) =>
+                      setFields({ ...fields, [field]: event.target.value })
+                    }
+                  />
+                ) : (
+                  <PasswordInput
+                    autoComplete="new-password"
+                    disabled={editingDisabled}
+                    id={`voice-${field}`}
+                    placeholder={previewFor(field)}
+                    value={fields[field]}
+                    onChange={(event) =>
+                      setFields({ ...fields, [field]: event.target.value })
+                    }
+                  />
+                )}
               </label>
             ))}
 
@@ -417,13 +482,11 @@ export function VoicePanel() {
               >
                 {t("common.cancel")}
               </Button>
-              <Button disabled={editingDisabled} type="submit">
-                {pendingAction === "save" && (
-                  <Loader2Icon
-                    className="animate-spin"
-                    data-icon="inline-start"
-                  />
-                )}
+              <Button
+                disabled={editingDisabled}
+                loading={pendingAction === "save"}
+                type="submit"
+              >
                 {t("common.save")}
               </Button>
             </DialogFooter>
@@ -431,7 +494,13 @@ export function VoicePanel() {
         </DialogContent>
       </Dialog>
 
-      <AlertDialog onOpenChange={setConfirmDelete} open={confirmDelete}>
+      <AlertDialog
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen && pendingAction === "delete") return;
+          setConfirmDelete(nextOpen);
+        }}
+        open={confirmDelete}
+      >
         <AlertDialogContent size="sm">
           <AlertDialogHeader>
             <AlertDialogTitle>
@@ -442,12 +511,14 @@ export function VoicePanel() {
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel variant="ghost">
+            <AlertDialogCancel disabled={pendingAction === "delete"}>
               {t("common.cancel")}
             </AlertDialogCancel>
             <AlertDialogAction
+              disabled={pendingAction === "delete"}
               variant="destructive"
-              onClick={() => {
+              onClick={(event) => {
+                event.preventDefault();
                 if (config)
                   void run(
                     "delete",

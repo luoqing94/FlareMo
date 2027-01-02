@@ -48,8 +48,10 @@ for (const mobile of [false, true]) {
     // desktop), so every string inside it appears twice in the DOM. Scope all
     // visibility assertions to the rendered branch; `visible=true` is what
     // keeps strict mode satisfied.
+    // The pane no longer draws its own heading; its first settings row is the
+    // stable marker that the permission-gated content mounted.
     const voiceTitle = page
-      .getByText(/Voice recognition settings|语音识别设置/, { exact: true })
+      .getByText(/Enable voice capture|启用语音记录/, { exact: true })
       .locator("visible=true");
     await expect(voiceTitle).toHaveCount(0);
     expect(settingsRequests).toBe(0);
@@ -58,10 +60,10 @@ for (const mobile of [false, true]) {
     // appears once the viewer permission resolves.
     await page.getByRole("button", { name: /语音服务|Voice service/i }).click();
     await expect(voiceTitle).toBeVisible();
-    // Credentials sit behind the "配置服务凭据" dialog; opening it proves the
+    // Credentials sit behind the "凭据" dialog; opening it proves the
     // fields are reachable and rendered as password inputs.
     await page
-      .getByRole("button", { name: /凭据已配置|Credentials configured/i })
+      .getByRole("button", { name: /^(凭据|Credentials)/i })
       .locator("visible=true")
       .first()
       .click();
@@ -134,24 +136,10 @@ test("owner saves encrypted credentials through the UI and disables capture", as
 }) => {
   await page.goto("/account");
   await page.getByRole("button", { name: /语音服务|Voice service/i }).click();
-  // The enable switch sits on the pane itself, so flip it before the
-  // credential dialog opens — while that dialog is up, Radix marks the pane
-  // aria-hidden and role queries can no longer reach it.
-  //
-  // The Switch renders an unnamed `role="switch"` next to its label text
-  // rather than a labelled control, so a `getByRole("switch", { name })` query
-  // can never match; locate the row by its visible label and take the switch
-  // inside it. `:visible` picks the rendered responsive branch.
+  // Save encrypted credentials first — the enable switch auto-saves on click
+  // and rejects enabling until provider credentials exist on the server.
   await page
-    .locator("div")
-    .filter({ hasText: /^Enable voice capture|^启用语音记录/ })
-    .locator('[role="switch"]:visible')
-    .first()
-    .click();
-  // The credential fields live behind the "凭据已配置" dialog now; the pane
-  // itself only shows the status rows.
-  await page
-    .getByRole("button", { name: /凭据已配置|Credentials configured/i })
+    .getByRole("button", { name: /^(凭据|Credentials)/i })
     .locator("visible=true")
     .first()
     .click();
@@ -173,7 +161,21 @@ test("owner saves encrypted credentials through the UI and disables capture", as
       .locator("visible=true")
       .first(),
   ).toBeVisible();
-  await expect(secretKey).toHaveValue("");
+  await expect(secretKey).toBeHidden();
+  // Now flip the enable switch on the pane and wait for its auto-save to commit.
+  const enableSwitch = page
+    .locator("div")
+    .filter({ hasText: /^Enable voice capture|^启用语音记录/ })
+    .locator('[role="switch"]:visible')
+    .first();
+  const enableResponse = page.waitForResponse(
+    (response) =>
+      response.url().includes("/api/app/voice-settings") &&
+      response.request().method() === "PUT",
+  );
+  await enableSwitch.click();
+  expect((await enableResponse).ok()).toBe(true);
+  await expect(enableSwitch).toHaveAttribute("aria-checked", "true");
   const metadata = await page.request.get("/api/app/voice-settings");
   expect(await metadata.text()).not.toContain("e2e-not-a-real");
   const status = await page.request.get("/api/app/capture/status");

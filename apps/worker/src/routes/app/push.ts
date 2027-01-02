@@ -5,11 +5,11 @@ import {
   savePushSubscription,
   ValidationError,
 } from "@flaremo/domain";
-import { zValidator } from "@hono/zod-validator";
 import type { Hono } from "hono";
 import { z } from "zod";
 import { getRequestContext, type HonoBindings } from "../../context";
 import { jsonError } from "../../http";
+import { zValidator } from "../../validated";
 
 /** Both VAPID keys must be present for push to be enabled. */
 function resolvePushKeys(env: HonoBindings["Bindings"]): PushKeys | null {
@@ -23,13 +23,11 @@ export function registerPushRoutes(app: Hono<HonoBindings>) {
   // Web Push: expose the VAPID public key and manage the caller's subscriptions.
   app.get("/push/config", async (c) => {
     try {
-      const { user } = await getRequestContext(c);
+      const { db, user } = await getRequestContext(c);
       const keys = resolvePushKeys(c.env);
       return c.json({
         public_key: keys ? keys.publicKey : null,
-        subscriptions: (
-          await listPushSubscriptions((await getRequestContext(c)).db, user.id)
-        ).length,
+        subscriptions: (await listPushSubscriptions(db, user.id)).length,
       });
     } catch (error) {
       return jsonError(c, error);

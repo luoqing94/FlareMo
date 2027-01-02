@@ -13,6 +13,8 @@ export type CreateAttachmentMetadataInput = {
   filename: string;
   contentType?: string | null;
   size: number;
+  /** Bytes of the derived preview object, which is stored separately. */
+  thumbnailSize?: number;
   r2Key: string;
   state?: "ready" | "deleting" | "missing";
   clientId?: string | null;
@@ -57,6 +59,7 @@ export async function createAttachmentMetadata(
     filename: input.filename,
     contentType: input.contentType ?? null,
     size: input.size,
+    thumbnailSize: input.thumbnailSize ?? 0,
     state: input.state ?? "ready",
     clientId,
     etag: input.etag ?? null,
@@ -182,6 +185,14 @@ export function parseAttachmentDuration(value: unknown) {
   return { duration: seconds };
 }
 
+function parsePixelDimension(value: unknown): number | undefined {
+  const px =
+    typeof value === "string" || typeof value === "number"
+      ? Number(value)
+      : Number.NaN;
+  return Number.isInteger(px) && px >= 1 && px <= 20000 ? px : undefined;
+}
+
 /**
  * Clients can report an image's intrinsic pixel dimensions at upload time;
  * they land in the free-form payload as `width`/`height` so the web app can
@@ -193,15 +204,8 @@ export function parseAttachmentDimensions(input: {
   width: unknown;
   height: unknown;
 }) {
-  const parse = (value: unknown) => {
-    const px =
-      typeof value === "string" || typeof value === "number"
-        ? Number(value)
-        : Number.NaN;
-    return Number.isInteger(px) && px >= 1 && px <= 20000 ? px : undefined;
-  };
-  const width = parse(input.width);
-  const height = parse(input.height);
+  const width = parsePixelDimension(input.width);
+  const height = parsePixelDimension(input.height);
   if (width === undefined || height === undefined) return undefined;
   return { width, height };
 }

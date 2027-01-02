@@ -1,6 +1,7 @@
-import { Settings, X } from "lucide-react";
-import { AnimatePresence, motion } from "motion/react";
+import { X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import type { ShowcaseContent } from "@/content/showcase-i18n";
+import { cn } from "@/lib/utils";
 import { BrandMark, DeviceSidebar } from "./device-sidebar";
 import type { ShowcaseMenu, ShowcaseTag } from "./fixtures";
 
@@ -16,7 +17,9 @@ type MobileDrawerProps = {
   onClose: () => void;
 };
 
-/** 移动端侧边抽屉：遮罩 + 从左侧滑入的导航面板 */
+const DRAWER_EXIT_MS = 220;
+
+/** 移动端侧边抽屉：纯 CSS 过渡遮罩 + 从起始侧滑入的导航面板（支持 Esc 关闭、焦点回退与 RTL） */
 export function MobileDrawer({
   open,
   showcase,
@@ -28,74 +31,139 @@ export function MobileDrawer({
   onToggleTag,
   onClose,
 }: MobileDrawerProps) {
+  const drawerRef = useRef<HTMLElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const [rendered, setRendered] = useState(open);
+  const [visible, setVisible] = useState(open);
+
+  useEffect(() => {
+    if (open) {
+      setRendered(true);
+      const frame = window.requestAnimationFrame(() => setVisible(true));
+      return () => window.cancelAnimationFrame(frame);
+    }
+    setVisible(false);
+    const reduced =
+      typeof window !== "undefined" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reduced) {
+      setRendered(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setRendered(false), DRAWER_EXIT_MS);
+    return () => window.clearTimeout(timer);
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    previousFocusRef.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+
+    const getFocusable = () => {
+      const root = drawerRef.current;
+      if (!root) return [];
+      return Array.from(
+        root.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      ).filter((el) => el.offsetParent !== null);
+    };
+
+    const rafId = window.requestAnimationFrame(() => {
+      const first = getFocusable()[0];
+      (first ?? drawerRef.current)?.focus();
+    });
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        onClose();
+        return;
+      }
+      if (e.key !== "Tab") return;
+      const items = getFocusable();
+      if (items.length === 0) {
+        e.preventDefault();
+        drawerRef.current?.focus();
+        return;
+      }
+      const first = items[0];
+      const last = items[items.length - 1];
+      const active = document.activeElement;
+      if (e.shiftKey) {
+        if (active === first || !drawerRef.current?.contains(active)) {
+          e.preventDefault();
+          last.focus();
+        }
+      } else if (active === last || !drawerRef.current?.contains(active)) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.removeEventListener("keydown", onKeyDown);
+      previousFocusRef.current?.focus();
+      previousFocusRef.current = null;
+    };
+  }, [open, onClose]);
+
+  if (!rendered) return null;
+
   return (
-    <AnimatePresence>
-      {open && (
-        <>
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.2 }}
+    <>
+      <div
+        aria-hidden="true"
+        onClick={onClose}
+        className={cn(
+          "absolute inset-0 z-[var(--tone-z-dock)] cursor-pointer bg-scrim motion-safe:transition-opacity motion-safe:duration-150",
+          visible ? "opacity-100" : "opacity-0",
+        )}
+      />
+
+      <aside
+        ref={drawerRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-label={showcase.ui.openMenuLabel}
+        className={cn(
+          "tone-sheet absolute inset-y-0 start-0 z-[var(--tone-z-modal)] flex w-[84%] flex-col overflow-hidden border-e border-tone-border bg-tone-surface shadow-[var(--tone-shadow-popover)] motion-safe:transition-transform motion-safe:duration-[220ms] motion-safe:ease-[cubic-bezier(0.32,0.72,0,1)]",
+          visible ? "translate-x-0" : "-translate-x-full rtl:translate-x-full",
+        )}
+      >
+        {/* 抽屉顶部 Header */}
+        <div className="flex items-center justify-between border-b border-tone-border bg-tone-surface p-3.5">
+          <div className="flex items-center gap-2">
+            <BrandMark />
+          </div>
+          <button
+            type="button"
             onClick={onClose}
-            className="absolute inset-0 z-40 bg-black/60 backdrop-blur-xs cursor-pointer"
-          />
-
-          <motion.aside
-            initial={{ x: "-100%" }}
-            animate={{ x: 0 }}
-            exit={{ x: "-100%" }}
-            transition={{ type: "spring", damping: 26, stiffness: 300 }}
-            className="absolute inset-y-0 left-0 z-50 w-[84%] bg-surface border-r border-line shadow-2xl flex flex-col overflow-hidden"
+            className="tone-icon-btn tone-focus tone-touch-target cursor-pointer rounded-[var(--tone-radius-sm)] p-1 text-tone-ink-secondary transition-colors duration-[var(--tone-dur-micro)] hover:bg-tone-hover hover:text-tone-ink"
+            aria-label={showcase.ui.closeMenuLabel}
           >
-            {/* 抽屉顶部 Header */}
-            <div className="p-3.5 border-b border-line/60 flex items-center justify-between bg-surface/90">
-              <div className="flex items-center gap-2">
-                <BrandMark />
-                <span className="inline-flex items-center gap-0.5 rounded-full bg-soft-surface px-1.5 py-0.5 text-[8px] font-mono border border-line/60 text-mist">
-                  v0.20
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={onClose}
-                className="p-1 text-mist hover:text-ink rounded-lg transition-colors cursor-pointer"
-                aria-label="关闭侧边栏"
-              >
-                <X className="size-4" />
-              </button>
-            </div>
+            <X className="size-4" />
+          </button>
+        </div>
 
-            {/* 抽屉滚动内容 */}
-            <div className="flex-1 overflow-y-auto p-3 space-y-3.5 no-scrollbar text-xs">
-              <DeviceSidebar
-                variant="drawer"
-                showcase={showcase}
-                totalCount={totalCount}
-                tagList={tagList}
-                activeMenu={activeMenu}
-                activeTag={activeTag}
-                onSelectMenu={onSelectMenu}
-                onToggleTag={onToggleTag}
-                onClose={onClose}
-              />
-            </div>
-
-            {/* 抽屉底部设置 */}
-            <div className="p-2.5 border-t border-line/60 bg-soft-surface/50 flex items-center justify-between text-xs text-mist">
-              <div className="flex items-center gap-1.5">
-                <span className="size-4 rounded-full bg-signal/20 flex items-center justify-center text-[10px] font-bold text-signal-ink">
-                  K
-                </span>
-                <span className="text-[11px] font-medium text-ink">
-                  flaremo-user
-                </span>
-              </div>
-              <Settings aria-hidden="true" className="size-3.5 text-mist" />
-            </div>
-          </motion.aside>
-        </>
-      )}
-    </AnimatePresence>
+        {/* 抽屉滚动内容 */}
+        <div className="tone-no-scrollbar flex-1 space-y-3.5 overflow-y-auto p-3 text-[length:var(--tone-text-sm)]">
+          <DeviceSidebar
+            variant="drawer"
+            showcase={showcase}
+            totalCount={totalCount}
+            tagList={tagList}
+            activeMenu={activeMenu}
+            activeTag={activeTag}
+            onSelectMenu={onSelectMenu}
+            onToggleTag={onToggleTag}
+          />
+        </div>
+      </aside>
+    </>
   );
 }

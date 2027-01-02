@@ -1,4 +1,10 @@
 import {
+  BRANDING_ACCENT_PRESETS,
+  type BrandingAccent,
+  CUSTOM_BRANDING_ACCENT,
+  normalizeBrandingAccent,
+} from "@flaremo/contracts";
+import {
   createContext,
   type ReactNode,
   useContext,
@@ -13,16 +19,8 @@ import {
 } from "@/components/theme-provider";
 import { buildCustomRamp, normalizeHexColor } from "@/lib/brand-ramp";
 
-export type BrandingAccent =
-  | "flame"
-  | "ocean"
-  | "indigo"
-  | "iris"
-  | "jade"
-  | "teal"
-  | "crimson"
-  | "amber"
-  | "custom";
+export type { BrandingAccent } from "@flaremo/contracts";
+export { normalizeBrandingAccent } from "@flaremo/contracts";
 
 export type Branding = {
   product: string;
@@ -44,37 +42,13 @@ export const DEFAULT_BRANDING: Branding = {
 
 const BrandingContext = createContext<Branding>(DEFAULT_BRANDING);
 
-/** Instance accent presets, mirrored from @flaremo/domain's whitelist. */
-export const BRANDING_ACCENTS: Exclude<BrandingAccent, "custom">[] = [
-  "flame",
-  "ocean",
-  "indigo",
-  "iris",
-  "jade",
-  "teal",
-  "crimson",
-  "amber",
-];
+export const BRANDING_ACCENTS = BRANDING_ACCENT_PRESETS;
 
 /** Swatch order for the admin picker: presets, then the custom seed option. */
 export const BRANDING_ACCENT_CHOICES: BrandingAccent[] = [
-  ...BRANDING_ACCENTS,
-  "custom",
+  ...BRANDING_ACCENT_PRESETS,
+  CUSTOM_BRANDING_ACCENT,
 ];
-
-export function normalizeBrandingAccent(
-  value: unknown,
-  hex?: unknown,
-): BrandingAccent {
-  if (value === "custom") {
-    return typeof hex === "string" && normalizeHexColor(hex)
-      ? "custom"
-      : DEFAULT_BRANDING.accent;
-  }
-  return BRANDING_ACCENTS.some((preset) => preset === value)
-    ? (value as Exclude<BrandingAccent, "custom">)
-    : DEFAULT_BRANDING.accent;
-}
 
 const CUSTOM_RAMP_VARS = [
   "--brand-50",
@@ -93,20 +67,20 @@ const CUSTOM_RAMP_VARS = [
 
 function applyCustomRamp(seedHex: string) {
   const ramp = buildCustomRamp(seedHex);
-  const style = document.documentElement.style;
+  const rootStyle = document.documentElement.style;
   for (const [step, value] of Object.entries(ramp.steps)) {
-    style.setProperty(`--brand-${step}`, value);
+    rootStyle.setProperty(`--brand-${step}`, value);
   }
-  style.setProperty("--brand-coral", ramp.coral);
-  style.setProperty("--brand-gradient-foreground", ramp.gradientForeground);
-  style.setProperty("--brand-custom-fg-light", ramp.primaryForegroundLight);
-  style.setProperty("--brand-custom-fg-dark", ramp.primaryForegroundDark);
+  rootStyle.setProperty("--brand-coral", ramp.coral);
+  rootStyle.setProperty("--brand-gradient-foreground", ramp.gradientForeground);
+  rootStyle.setProperty("--brand-custom-fg-light", ramp.primaryForegroundLight);
+  rootStyle.setProperty("--brand-custom-fg-dark", ramp.primaryForegroundDark);
 }
 
 function clearCustomRamp() {
-  const style = document.documentElement.style;
+  const rootStyle = document.documentElement.style;
   for (const name of CUSTOM_RAMP_VARS) {
-    style.removeProperty(name);
+    rootStyle.removeProperty(name);
   }
 }
 
@@ -180,14 +154,26 @@ export function BrandingProvider({ children }: { children: ReactNode }) {
     let cancelled = false;
     void getPublicBranding().then((info) => {
       if (cancelled || !info) return;
-      setBranding({
+      const next: Branding = {
         product: info.product,
         accent: normalizeBrandingAccent(info.accent, info.accent_hex),
         accentHex: info.accent_hex ?? null,
         markLightUrl: info.mark_light_url,
         markDarkUrl: info.mark_dark_url,
         faviconUrl: info.favicon_url ?? null,
-      });
+      };
+      // Skip the root context re-render on default instances whose branding
+      // matches the compiled-in defaults.
+      setBranding((current) =>
+        current.product === next.product &&
+        current.accent === next.accent &&
+        current.accentHex === next.accentHex &&
+        current.markLightUrl === next.markLightUrl &&
+        current.markDarkUrl === next.markDarkUrl &&
+        current.faviconUrl === next.faviconUrl
+          ? current
+          : next,
+      );
     });
     return () => {
       cancelled = true;

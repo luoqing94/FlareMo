@@ -12,6 +12,7 @@ import { PluginsCard } from "../admin/plugins-card";
 import { AdminPanel, BrandingCard } from "../admin-page";
 import { AccountPanel, type AccountPanelProps } from "./account-panel";
 import { AppearancePanel } from "./appearance-panel";
+import { ConnectedAppsPanel } from "./connected-apps-panel";
 import { EmailSettingsCard, OauthSettingsCard } from "./integrations-card";
 import { PushPanel } from "./push-panel";
 import type { SettingsSection } from "./settings-nav";
@@ -28,8 +29,8 @@ const VoicePanel = lazy(() =>
 function VoicePanelSkeleton() {
   return (
     <div className="flex flex-col gap-3 p-4">
-      <Skeleton className="h-12 w-full rounded-xl" />
-      <Skeleton className="h-28 w-full rounded-xl" />
+      <Skeleton className="h-12 w-full rounded-[var(--tone-radius-lg)]" />
+      <Skeleton className="h-28 w-full rounded-[var(--tone-radius-lg)]" />
     </div>
   );
 }
@@ -48,8 +49,8 @@ export function roleLabel(
 
 type SettingsSectionContentProps = {
   accountPanel: AccountPanelProps;
-  cfUsageQuery: UseQueryResult<CloudflareUsageReport, Error>;
-  dataTasksQuery: UseQueryResult<{ tasks: DataTaskDto[] }, Error>;
+  cfUsageQuery: UseQueryResult<CloudflareUsageReport>;
+  dataTasksQuery: UseQueryResult<{ tasks: DataTaskDto[] }>;
   isInstanceOwner: boolean;
   isTeamAdmin: boolean;
   onCreateExport: () => void;
@@ -58,7 +59,7 @@ type SettingsSectionContentProps = {
   section: SettingsSection;
   showVoiceSettings: boolean;
   t: (key: TranslationKey, params?: TranslationParams) => string;
-  vectorUsageQuery: UseQueryResult<VectorUsageReport, Error>;
+  vectorUsageQuery: UseQueryResult<VectorUsageReport>;
   voiceUserId: string | undefined;
 };
 
@@ -125,5 +126,7 @@ export function SettingsSectionContent({
           <OauthSettingsCard />
         </div>
       ) : null;
+    case "connectedApps":
+      return <ConnectedAppsPanel />;
   }
 }

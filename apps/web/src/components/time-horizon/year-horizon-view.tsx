@@ -3,6 +3,7 @@
 // ============================================================================
 import { useMemo } from "react";
 import type { MemoStatsResponse } from "@/api";
+import { Button } from "@/components/ui/button";
 import { useI18n } from "@/i18n";
 import { heatmapColor } from "@/lib/activity";
 import type { WeekStart } from "@/lib/calendar-date";
@@ -81,46 +82,41 @@ export function YearHorizonPureView({
     <div className="grid grid-cols-3 gap-x-2.5 gap-y-2 py-0.5">
       {monthGrids.map((m) => {
         const isCurrentMonth = today.startsWith(m.monthKey);
+        const summary = t("explorer.yearMonthSummary", {
+          year,
+          month: m.label,
+          count: m.total,
+          days: m.activeDays,
+        });
 
         return (
-          <button
-            className={cn(
-              "group relative flex flex-col rounded-lg border p-1.5 transition-all text-left",
-              displayMode === "heatmap"
-                ? cn(
-                    "border-border/50 bg-background/50 hover:border-brand-500/40 hover:bg-background/80 dark:border-border/20 dark:bg-background/20 dark:hover:border-brand-500/40 dark:hover:bg-brand-500/5",
-                    isCurrentMonth &&
-                      "border-brand-500/60 ring-1 ring-brand-500/30 bg-brand-500/[0.03] dark:bg-brand-500/10",
-                  )
-                : cn(
-                    "border-border/70 bg-card/75 hover:border-brand-500/50 hover:bg-card dark:border-border/40 dark:bg-card/45 dark:hover:border-brand-500/50 dark:hover:bg-brand-500/5",
-                    isCurrentMonth &&
-                      "border-brand-500 bg-brand-500/10 ring-1 ring-brand-500/30",
-                  ),
-            )}
+          <Button
+            aria-label={summary}
+            variant="ghost"
+            className="group relative h-auto w-full flex-col items-stretch justify-start gap-0 rounded-[var(--tone-radius-md)] border-0 bg-transparent p-1.5 text-start whitespace-normal hover:bg-tone-hover"
             key={m.monthKey}
             type="button"
             onClick={() => onDrillToMonth(m.monthKey)}
-            onMouseEnter={() =>
-              onHoverTip(
-                t("explorer.yearMonthSummary", {
-                  year,
-                  month: m.label,
-                  count: m.total,
-                  days: m.activeDays,
-                }),
-              )
-            }
+            onFocus={() => onHoverTip(summary)}
+            onBlur={() => onHoverTip(null)}
+            onMouseEnter={() => onHoverTip(summary)}
             onMouseLeave={() => onHoverTip(null)}
           >
             {/* Top axis: ONLY in Calendar mode! In Heatmap mode, strictly NO TEXT! */}
             {displayMode === "calendar" ? (
-              <div className="mb-1 flex items-center justify-between">
-                <span className="text-[10px] font-mono font-medium text-foreground/80 dark:text-foreground/75">
+              <div className="mb-1 flex items-center justify-between gap-1">
+                <span
+                  className={cn(
+                    "truncate text-xs",
+                    isCurrentMonth
+                      ? "font-semibold text-tone-ink"
+                      : "font-medium text-tone-ink-secondary",
+                  )}
+                >
                   {m.label}
                 </span>
                 {m.total > 0 && (
-                  <span className="text-[9px] font-mono tabular-nums text-brand-600 dark:text-brand-400">
+                  <span className="tone-tabular shrink-0 font-sans text-xs text-tone-ink-muted">
                     {m.total}
                   </span>
                 )}
@@ -139,9 +135,9 @@ export function YearHorizonPureView({
                 return (
                   <div
                     className={cn(
-                      "size-[5.5px] rounded-[1px] transition-all",
+                      "size-[5.5px] rounded-[1px] transition-colors",
                       heatmapColor(count),
-                      isDayToday && "ring-1 ring-brand-500 scale-125 z-10",
+                      isDayToday && "z-10 scale-125 ring-1 ring-tone-accent",
                       "group-hover:opacity-95",
                     )}
                     key={cell.key}
@@ -149,7 +145,7 @@ export function YearHorizonPureView({
                 );
               })}
             </div>
-          </button>
+          </Button>
         );
       })}
     </div>

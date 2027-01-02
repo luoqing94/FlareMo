@@ -1,6 +1,6 @@
 import {
+  AtSignIcon,
   CameraIcon,
-  Loader2Icon,
   RefreshCcwIcon,
   RotateCcwIcon,
   UploadIcon,
@@ -8,6 +8,8 @@ import {
 } from "lucide-react";
 import { useRef, useState } from "react";
 import { InfoTip } from "@/components/info-tip";
+import { SettingsRow } from "@/components/settings-section";
+import { Alert } from "@/components/ui/alert";
 import { Avatar } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import {
@@ -18,6 +20,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Spinner } from "@/components/ui/spinner";
 import type { TranslationKey, TranslationParams } from "@/i18n";
 import { formatDate } from "@/lib/date-format";
 import { prepareAvatarFile } from "@/lib/upload-compression";
@@ -26,7 +29,6 @@ import {
   CUTE_AVATAR_PRESETS,
   useCloseOnSuccess,
 } from "./account-panel-presets";
-import { SettingsRow } from "./apple-settings-ui";
 
 /**
  * The account group's avatar, display name and username rows plus their three
@@ -143,14 +145,12 @@ export function AccountProfileSection({
         }}
       />
       <SettingsRow
-        icon={UserRoundIcon}
-        label={
-          <div className="flex items-center gap-1.5">
-            <span>{t("auth.usernameHandle")}</span>
-            {expiryLabel && (
-              <InfoTip text={t("account.readerUntil", { date: expiryLabel })} />
-            )}
-          </div>
+        icon={AtSignIcon}
+        label={t("auth.usernameHandle")}
+        labelSuffix={
+          expiryLabel ? (
+            <InfoTip text={t("account.readerUntil", { date: expiryLabel })} />
+          ) : undefined
         }
         value={currentUsername ? `@${currentUsername}` : "—"}
         chevron
@@ -165,7 +165,7 @@ export function AccountProfileSection({
           </DialogHeader>
           <div className="flex flex-col items-center gap-4 py-2">
             <Avatar
-              className="size-24 text-3xl shadow-md ring-2 ring-border"
+              className="size-24 text-3xl shadow-[var(--tone-shadow-card)] ring-2 ring-tone-border"
               name={currentName || currentUsername}
               size="xl"
               src={avatarInputUrl.trim() || currentAvatarUrl}
@@ -199,7 +199,7 @@ export function AccountProfileSection({
                 onClick={() => avatarFileInputRef.current?.click()}
               >
                 {avatarIsPending ? (
-                  <Loader2Icon className="size-4 animate-spin" />
+                  <Spinner className="size-4" />
                 ) : (
                   <UploadIcon className="size-4" />
                 )}
@@ -211,7 +211,7 @@ export function AccountProfileSection({
                   size="sm"
                   type="button"
                   variant="ghost"
-                  className="text-muted-foreground hover:text-destructive"
+                  className="text-tone-ink-muted hover:text-[var(--tone-danger-ink)]"
                   onClick={() => {
                     setAvatarInputUrl("");
                     void onAvatarDelete();
@@ -224,15 +224,15 @@ export function AccountProfileSection({
             </div>
 
             {/* Cute Avatar Presets */}
-            <div className="flex w-full flex-col gap-2 pt-2 border-t">
+            <div className="flex w-full flex-col gap-2 border-t border-tone-border-subtle pt-2">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-medium text-muted-foreground">
+                <span className="text-[13px] font-medium text-tone-ink-muted">
                   {t("auth.avatarPresets")}
                 </span>
                 <Button
-                  size="sm"
+                  size="xs"
                   variant="ghost"
-                  className="h-6 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
+                  className="text-tone-ink-muted hover:text-tone-ink [@media(pointer:coarse)]:after:absolute [@media(pointer:coarse)]:after:-inset-2.5 [@media(pointer:coarse)]:after:content-['']"
                   onClick={() =>
                     setPresetSeed(Math.random().toString(36).slice(2, 8))
                   }
@@ -243,60 +243,76 @@ export function AccountProfileSection({
                 </Button>
               </div>
 
-              <div className="grid grid-cols-6 gap-2">
+              <div
+                aria-label={t("auth.avatarPresets")}
+                className="grid grid-cols-6 gap-2"
+                role="radiogroup"
+              >
                 {CUTE_AVATAR_PRESETS.map((preset) => {
                   const seed = presetSeed || currentUsername || "user";
                   const url = preset.getUrl(seed);
                   const isSelected = avatarInputUrl === url;
+                  const presetLabel = t(preset.labelKey);
                   return (
-                    <button
+                    <Button
+                      aria-checked={isSelected}
+                      aria-label={presetLabel}
                       key={preset.id}
+                      role="radio"
                       type="button"
-                      title={preset.name}
+                      variant="ghost"
+                      title={presetLabel}
                       onClick={() => setAvatarInputUrl(url)}
                       className={cn(
-                        "group relative flex aspect-square items-center justify-center overflow-hidden rounded-full border-2 p-0.5 transition-all cursor-pointer hover:scale-105 active:scale-95 bg-muted/40",
+                        "group relative flex h-auto aspect-square items-center justify-center overflow-hidden rounded-full border-2 bg-tone-subtle p-0.5 hover:scale-105 active:scale-95 motion-safe:transition-transform",
                         isSelected
-                          ? "border-primary ring-2 ring-primary/20 shadow-xs"
-                          : "border-border/60 hover:border-border",
+                          ? "border-tone-accent ring-2 ring-tone-accent-border shadow-[var(--tone-shadow-xs)]"
+                          : "border-tone-border hover:border-tone-border-strong",
                       )}
                     >
                       <img
-                        alt={preset.name}
+                        alt=""
                         className="size-full rounded-full object-cover"
                         loading="lazy"
                         src={url}
                       />
-                    </button>
+                    </Button>
                   );
                 })}
               </div>
             </div>
 
-            <div className="flex w-full items-center gap-2 pt-2 border-t">
+            <div className="flex w-full items-center gap-2 border-t border-tone-border-subtle pt-2">
               <Input
+                aria-label={t("auth.avatarUrl")}
                 disabled={avatarIsPending}
                 placeholder={t("auth.avatarUrl")}
                 type="url"
                 value={avatarInputUrl}
                 onChange={(e) => setAvatarInputUrl(e.target.value)}
               />
-              <Button
-                disabled={avatarIsPending || !avatarInputUrl.trim()}
-                size="sm"
-                type="button"
-                onClick={() => void onAvatarUrlSubmit(avatarInputUrl.trim())}
-              >
-                {t("common.save")}
-              </Button>
             </div>
 
-            {avatarError && (
-              <p className="w-full rounded-lg border border-destructive/30 bg-destructive/8 px-3 py-2 text-sm text-destructive">
-                {avatarError}
-              </p>
-            )}
+            {avatarError && <Alert variant="destructive">{avatarError}</Alert>}
           </div>
+          <DialogFooter>
+            <Button
+              disabled={avatarIsPending}
+              type="button"
+              variant="outline"
+              onClick={() => setAvatarOpen(false)}
+            >
+              {t("common.cancel")}
+            </Button>
+            <Button
+              disabled={!avatarInputUrl.trim()}
+              loading={avatarIsPending}
+              type="button"
+              onClick={() => void onAvatarUrlSubmit(avatarInputUrl.trim())}
+            >
+              {t("auth.saveAvatar")}
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
 
@@ -314,7 +330,7 @@ export function AccountProfileSection({
             }}
           >
             <label
-              className="flex flex-col gap-1.5 text-sm font-medium"
+              className="tone-field flex flex-col gap-1.5 text-sm font-medium text-tone-ink-secondary"
               htmlFor="account-name"
             >
               {t("auth.displayName")}
@@ -328,11 +344,7 @@ export function AccountProfileSection({
                 onChange={(event) => setName(event.target.value)}
               />
             </label>
-            {nameError && (
-              <p className="rounded-lg border border-destructive/30 bg-destructive/8 px-3 py-2 text-sm text-destructive">
-                {nameError}
-              </p>
-            )}
+            {nameError && <Alert variant="destructive">{nameError}</Alert>}
             <DialogFooter className="mt-2">
               <Button
                 disabled={updateNameIsPending}
@@ -342,8 +354,8 @@ export function AccountProfileSection({
               >
                 {t("common.cancel")}
               </Button>
-              <Button disabled={updateNameIsPending} type="submit">
-                {updateNameIsPending ? t("auth.saving") : t("auth.saveName")}
+              <Button loading={updateNameIsPending} type="submit">
+                {t("auth.saveName")}
               </Button>
             </DialogFooter>
           </form>
@@ -364,18 +376,18 @@ export function AccountProfileSection({
             }}
           >
             <label
-              className="flex flex-col gap-1.5 text-sm font-medium"
+              className="tone-field flex flex-col gap-1.5 text-sm font-medium text-tone-ink-secondary"
               htmlFor="account-username"
             >
               {t("auth.usernameHandle")}
               <div className="relative flex items-center">
-                <span className="absolute left-3 text-muted-foreground text-sm font-medium select-none pointer-events-none">
+                <span className="pointer-events-none absolute start-3 select-none text-sm font-medium text-tone-ink-muted">
                   @
                 </span>
                 <Input
                   autoCapitalize="none"
                   autoComplete="username"
-                  className="pl-7"
+                  className="ps-7"
                   disabled={updateUsernameIsPending}
                   id="account-username"
                   maxLength={30}
@@ -390,9 +402,7 @@ export function AccountProfileSection({
               </div>
             </label>
             {accountError && (
-              <p className="rounded-lg border border-destructive/30 bg-destructive/8 px-3 py-2 text-sm text-destructive">
-                {accountError}
-              </p>
+              <Alert variant="destructive">{accountError}</Alert>
             )}
             <DialogFooter className="mt-2">
               <Button
@@ -403,10 +413,8 @@ export function AccountProfileSection({
               >
                 {t("common.cancel")}
               </Button>
-              <Button disabled={updateUsernameIsPending} type="submit">
-                {updateUsernameIsPending
-                  ? t("auth.saving")
-                  : t("auth.saveUsername")}
+              <Button loading={updateUsernameIsPending} type="submit">
+                {t("auth.saveUsername")}
               </Button>
             </DialogFooter>
           </form>

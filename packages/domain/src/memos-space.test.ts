@@ -2,6 +2,7 @@ import { applyFlaremoMigrations, createDb, memos } from "@flaremo/db";
 import { eq } from "drizzle-orm";
 import { Miniflare } from "miniflare";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { getFlaremoUserByAuthUserId } from "./auth";
 import { recalibrateUserHourlyCounts } from "./memo-hourly-counts";
 import {
   createMemo,
@@ -10,6 +11,10 @@ import {
   listMemosForViewer,
   updateMemo,
 } from "./memos";
+import {
+  insertMemoNotification,
+  listUserNotifications,
+} from "./memos-user-notifications";
 import { listTagHierarchy } from "./tags";
 import type { TeamViewer } from "./team-permissions";
 import { createTeamMember, ensureTeamOwner } from "./test-support";
@@ -238,9 +243,11 @@ describe("space-scoped stats and tags", () => {
       return tree.map((node) => ({ name: node.name, count: node.count }));
     };
     expect(await tagOf("personal")).toEqual([{ name: "space-tags", count: 1 }]);
-    expect(tagOf("team")).resolves.toEqual([{ name: "space-tags", count: 2 }]);
+    await expect(tagOf("team")).resolves.toEqual([
+      { name: "space-tags", count: 2 },
+    ]);
     // Legacy call (no space) keeps the own-corpus semantics.
-    expect(tagOf(undefined)).resolves.toEqual([
+    await expect(tagOf(undefined)).resolves.toEqual([
       { name: "space-tags", count: 2 },
     ]);
   });
@@ -297,6 +304,115 @@ describe("updateMemo tag re-extraction", () => {
     expect(edited.payload.tags).toEqual(["imported-tag"]);
     const tree = await listTagHierarchy(db, member, {});
     expect(tree.map((node) => node.name)).toEqual(["imported-tag"]);
+  });
+
+  it("keeps tags when the patch changes only visibility", async () => {
+    // Issue #168: the visibility dialog PATCHes content+visibility; the
+    // visibility-only path (no content, no payload) must keep the stored
+    // tags instead of wiping payload.tags and the memo_tags rows.
+    const memo = await createMemo(db, member, {
+      content: "public note #随笔",
+      visibility: "private",
+      source: "web",
+    });
+    expect(memo.payload.tags).toEqual(["随笔"]);
+    expect(
+      (await listTagHierarchy(db, member, {})).map((node) => ({
+        name: node.name,
+        count: node.count,
+      })),
+    ).toEqual([{ name: "随笔", count: 1 }]);
+
+    await updateMemo(db, member, memo.id, { visibility: "public" });
+    const published = await getMemoById(db, member, memo.id);
+    expect(published.payload.tags).toEqual(["随笔"]);
+    expect(
+      (await listTagHierarchy(db, member, {})).map((node) => ({
+        name: node.name,
+        count: node.count,
+      })),
+    ).toEqual([{ name: "随笔", count: 1 }]);
+  });
+
+  it("keeps client-managed payload tags when the patch changes only visibility", async () => {
+    const memo = await createMemo(db, member, {
+      content: "plain note",
+      visibility: "private",
+      source: "web",
+    });
+    // Tags the content does not spell out (API client / import path).
+    await updateMemo(db, member, memo.id, {
+      payload: { tags: ["api-tag"] },
+    });
+    expect((await getMemoById(db, member, memo.id)).payload.tags).toEqual([
+      "api-tag",
+    ]);
+
+    await updateMemo(db, member, memo.id, { visibility: "public" });
+    const published = await getMemoById(db, member, memo.id);
+    expect(published.payload.tags).toEqual(["api-tag"]);
+    expect(
+      (await listTagHierarchy(db, member, {})).map((node) => node.name),
+    ).toEqual(["api-tag"]);
+  });
+
+  it("keeps client-managed tags through the web visibility PATCH that echoes unchanged content", async () => {
+    // Issue #168's exact repro: an API client manages tags via payload.tags
+    // while the content spells out no #tags. The web visibility dialog then
+    // PATCHes { content: <unchanged>, visibility } — the old code saw
+    // metadataChanged (content present) without a payload and re-derived
+    // tags from the content, wiping payload.tags and deleting every memo_tags
+    // row. The unchanged content must keep the stored tags.
+    const memo = await createMemo(db, member, {
+      content: "plain note without tags",
+      visibility: "private",
+      source: "web",
+    });
+    await updateMemo(db, member, memo.id, {
+      payload: { tags: ["client-tag"] },
+    });
+    expect((await getMemoById(db, member, memo.id)).payload.tags).toEqual([
+      "client-tag",
+    ]);
+    expect(
+      (await listTagHierarchy(db, member, {})).map((node) => node.name),
+    ).toEqual(["client-tag"]);
+
+    await updateMemo(db, member, memo.id, {
+      content: "plain note without tags",
+      visibility: "public",
+    });
+    const published = await getMemoById(db, member, memo.id);
+    expect(published.payload.tags).toEqual(["client-tag"]);
+    expect(
+      (await listTagHierarchy(db, member, {})).map((node) => ({
+        name: node.name,
+        count: node.count,
+      })),
+    ).toEqual([{ name: "client-tag", count: 1 }]);
+  });
+
+  it("re-derives tags on a content edit alongside a visibility change", async () => {
+    // The web dialog PATCHes content+visibility together (issue #168's
+    // original flow): the content edit must still re-extract tags from the
+    // new content instead of freezing the old list.
+    const memo = await createMemo(db, member, {
+      content: "old draft",
+      visibility: "private",
+      source: "web",
+    });
+    await updateMemo(db, member, memo.id, {
+      content: "new draft #随笔",
+      visibility: "public",
+    });
+    const published = await getMemoById(db, member, memo.id);
+    expect(published.payload.tags).toEqual(["随笔"]);
+    expect(
+      (await listTagHierarchy(db, member, {})).map((node) => ({
+        name: node.name,
+        count: node.count,
+      })),
+    ).toEqual([{ name: "随笔", count: 1 }]);
   });
 });
 
@@ -366,5 +482,181 @@ describe("getMemoStats until anchor", () => {
     expect(anchored.activity.find((d) => d.date === "2019-09-20")?.count).toBe(
       1,
     );
+  });
+});
+
+describe("listTagHierarchy aggregation", () => {
+  it("counts each memo once per ancestor when it carries both parent and child tags", async () => {
+    // The ancestor count is a distinct-memo count, not a sum of leaf counts:
+    // a memo tagged both 工作 and 工作/项目a must contribute 1 to 工作, not 2.
+    await createMemo(db, member, {
+      content: "both levels #工作 #工作/项目a",
+      visibility: "private",
+      source: "web",
+    });
+    await createMemo(db, member, {
+      content: "child only #工作/项目a",
+      visibility: "private",
+      source: "web",
+    });
+    await createMemo(db, member, {
+      content: "grandchild #工作/项目a/子",
+      visibility: "private",
+      source: "web",
+    });
+    await createMemo(db, member, {
+      content: "plain tag #生活",
+      visibility: "private",
+      source: "web",
+    });
+
+    const tree = await listTagHierarchy(db, member, {});
+    const byName = new Map(tree.map((node) => [node.name, node]));
+    expect(byName.get("生活")?.count).toBe(1);
+
+    const work = byName.get("工作");
+    expect(work?.count).toBe(3);
+    const project = work?.children.find((node) => node.name === "工作/项目a");
+    expect(project?.count).toBe(3);
+    expect(project?.children[0]?.name).toBe("工作/项目a/子");
+    expect(project?.children[0]?.count).toBe(1);
+  });
+
+  it("keeps flat tags at their own distinct-memo count", async () => {
+    await createMemo(db, member, {
+      content: "one #平铺",
+      visibility: "private",
+      source: "web",
+    });
+    await createMemo(db, member, {
+      content: "two #平铺",
+      visibility: "private",
+      source: "web",
+    });
+    const tree = await listTagHierarchy(db, member, {});
+    expect(tree.find((node) => node.name === "平铺")?.count).toBe(2);
+  });
+});
+
+describe("single-user fast-path & multi-window notification pagination", () => {
+  it("disables singleUserOnly immediately when a second user exists and preserves multi-user isolation", async () => {
+    // Dedicated fresh single-user D1 instance so we can observe the transition
+    // from 1 user (singleUserOnly=true) -> 2 users (singleUserOnly=false).
+    const soloMf = new Miniflare({
+      script: "export default { fetch() { return new Response('ok') } }",
+      modules: true,
+      compatibilityDate: "2026-07-10",
+      compatibilityFlags: ["nodejs_compat"],
+      d1Databases: { DB: "flaremo-solo-transition-test" },
+    });
+    try {
+      const soloD1 = await soloMf.getD1Database("DB");
+      const soloDb = createDb(soloD1);
+      await applyFlaremoMigrations(soloD1);
+      await ensureTeamOwner(soloDb);
+
+      const resolvedSolo = await getFlaremoUserByAuthUserId(
+        soloDb,
+        "auth/test-owner",
+      );
+      expect(resolvedSolo?.singleUserOnly).toBe(true);
+      expect(resolvedSolo?.teamMemberCount).toBe(1);
+
+      const ownerMemo = await createMemo(soloDb, resolvedSolo!, {
+        content: "solo private note",
+        visibility: "private",
+        source: "web",
+      });
+      const soloList = await listMemosForViewer(soloDb, resolvedSolo, {
+        page_size: 20,
+        order_by: "created_at desc",
+        include_deleted: false,
+      });
+      expect(soloList.memos.map((m) => m.id)).toEqual([ownerMemo.id]);
+
+      // Adding a second user immediately flips singleUserOnly to false.
+      const secondUser = await createTeamMember(soloDb, "Bob");
+      const resolvedMulti = await getFlaremoUserByAuthUserId(
+        soloDb,
+        "auth/test-owner",
+      );
+      expect(resolvedMulti?.singleUserOnly).toBe(false);
+      expect(resolvedMulti?.teamMemberCount).toBe(2);
+
+      const bobPrivate = await createMemo(soloDb, secondUser, {
+        content: "bob secret note",
+        visibility: "private",
+        source: "web",
+      });
+      const bobTeam = await createMemo(soloDb, secondUser, {
+        content: "bob team note",
+        visibility: "protected",
+        source: "web",
+      });
+      const multiList = await listMemosForViewer(soloDb, resolvedMulti, {
+        page_size: 20,
+        order_by: "created_at desc",
+        include_deleted: false,
+      });
+      const visibleIds = new Set(multiList.memos.map((m) => m.id));
+      expect(visibleIds.has(ownerMemo.id)).toBe(true);
+      expect(visibleIds.has(bobTeam.id)).toBe(true);
+      expect(visibleIds.has(bobPrivate.id)).toBe(false);
+    } finally {
+      await soloMf.dispose();
+    }
+  });
+
+  it("paginates accurately across multiple scan windows when hidden notifications outnumber window size", async () => {
+    const hiddenMemo = await createMemo(db, owner, {
+      content: "owner private memo hidden from member",
+      visibility: "private",
+      source: "web",
+    });
+    const visibleMemo = await createMemo(db, owner, {
+      content: "team visible memo",
+      visibility: "protected",
+      source: "web",
+    });
+
+    // Window size for pageSize=5 is max(5*4, 60)+1 = 61. Insert 8 older valid
+    // notifications and 65 newer hidden ones so page 1 must scan past window 1.
+    const statements = [];
+    for (let i = 0; i < 8; i += 1) {
+      statements.push(
+        insertMemoNotification(db, {
+          receiverId: member.id,
+          senderId: owner.id,
+          type: "memo_mention",
+          sourceEventId: `valid-${i}`,
+          memoId: visibleMemo.id,
+          createdAt: new Date(Date.UTC(2026, 0, 1, 0, i)).toISOString(),
+        }),
+      );
+    }
+    for (let i = 0; i < 65; i += 1) {
+      statements.push(
+        insertMemoNotification(db, {
+          receiverId: member.id,
+          senderId: owner.id,
+          type: "memo_mention",
+          sourceEventId: `hidden-${i}`,
+          memoId: hiddenMemo.id,
+          createdAt: new Date(Date.UTC(2026, 0, 2, 0, i)).toISOString(),
+        }),
+      );
+    }
+    await db.batch(statements as unknown as Parameters<typeof db.batch>[0]);
+
+    const page1 = await listUserNotifications(db, member, { pageSize: 5 });
+    expect(page1.notifications).toHaveLength(5);
+    expect(page1.nextPageToken).toBeDefined();
+
+    const page2 = await listUserNotifications(db, member, {
+      pageSize: 5,
+      pageToken: page1.nextPageToken,
+    });
+    expect(page2.notifications).toHaveLength(3);
+    expect(page2.nextPageToken).toBeUndefined();
   });
 });

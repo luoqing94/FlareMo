@@ -19,6 +19,7 @@ import {
 import { useI18n } from "@/i18n";
 import { errorMessage } from "@/lib/error";
 import { allCardViews, type ShareCardView } from "@/lib/plugin-cards";
+import { queryKeys } from "@/lib/query-keys";
 import { localized, type PluginRow } from "./plugin-row";
 
 /**
@@ -50,12 +51,12 @@ export function usePluginSettings() {
   const [uploadError, setUploadError] = useState<string | null>(null);
 
   const settingsQuery = useQuery({
-    queryKey: ["admin-plugins"],
+    queryKey: queryKeys.adminPlugins,
     queryFn: getAdminPluginSettings,
     retry: false,
   });
   const storeQuery = useQuery({
-    queryKey: ["admin-plugin-store"],
+    queryKey: queryKeys.adminPluginStore,
     queryFn: getPluginStore,
     retry: false,
     staleTime: 60_000,
@@ -97,9 +98,11 @@ export function usePluginSettings() {
   }, [locale, settings]);
 
   const invalidate = () => {
-    void queryClient.invalidateQueries({ queryKey: ["admin-plugins"] });
-    void queryClient.invalidateQueries({ queryKey: ["admin-plugin-store"] });
-    void queryClient.invalidateQueries({ queryKey: ["plugin-settings"] });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.adminPlugins });
+    void queryClient.invalidateQueries({
+      queryKey: queryKeys.adminPluginStore,
+    });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.pluginSettings });
   };
 
   const saveMutation = useMutation({
@@ -120,7 +123,7 @@ export function usePluginSettings() {
         },
       }),
     onSuccess: (saved) => {
-      queryClient.setQueryData(["admin-plugins"], saved);
+      queryClient.setQueryData(queryKeys.adminPlugins, saved);
       invalidate();
       toast.success(t("admin.plugins.saved"));
     },
@@ -202,7 +205,7 @@ export function usePluginSettings() {
     const registryIndex = new Map(
       cards.map((card, index) => [card.id, index] as const),
     );
-    return [...cards].sort((a, b) => {
+    return cards.toSorted((a, b) => {
       const aOrder = orderIndex.get(a.id);
       const bOrder = orderIndex.get(b.id);
       if (aOrder !== undefined && bOrder !== undefined) return aOrder - bOrder;
@@ -224,7 +227,7 @@ export function usePluginSettings() {
     if (index === -1 || target < 0 || target >= base.length) return;
     const nextBase = [...base];
     const [moved] = nextBase.splice(index, 1);
-    nextBase.splice(target, 0, moved as string);
+    nextBase.splice(target, 0, moved);
     saveMutation.mutate({
       ...settings,
       cards: { ...settings.cards, order: nextBase },
@@ -265,7 +268,7 @@ export function usePluginSettings() {
     value: ShareCardOptionValue,
   ) => {
     if (!settings) return;
-    const cardOptions = { ...(settings.cards.options[cardId] ?? {}) };
+    const cardOptions = { ...settings.cards.options[cardId] };
     cardOptions[key] = value;
     saveMutation.mutate({
       ...settings,
@@ -309,6 +312,7 @@ export function usePluginSettings() {
   return {
     locale,
     settings,
+    settingsQuery,
     plugins,
     busy,
     pluginEnabled,

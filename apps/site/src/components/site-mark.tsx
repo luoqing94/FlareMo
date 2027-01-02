@@ -1,3 +1,5 @@
+import { cn } from "@/lib/utils";
+
 type BrandMarkProps = {
   className?: string;
   /** When true, shows the wordmark next to the icon. */
@@ -14,13 +16,31 @@ export function SiteMark({
   withWordmark = true,
   iconSize = "size-7",
   iconSrc = "/brand/flaremo-mark-light-300.png",
+  iconDarkSrc = "/brand/flaremo-mark-dark-320.png",
   iconAlt = "FlareMo",
-}: BrandMarkProps) {
+}: BrandMarkProps & { iconDarkSrc?: string }) {
   return (
-    <span className={`inline-flex items-center gap-2 ${className ?? ""}`}>
-      <img alt={iconAlt} className={`${iconSize} shrink-0`} src={iconSrc} />
+    <span
+      className={cn("inline-flex items-center gap-2 text-tone-ink", className)}
+    >
+      <img
+        alt={iconAlt}
+        className={cn(iconSize, "shrink-0 dark:hidden")}
+        decoding="async"
+        height={28}
+        src={iconSrc}
+        width={28}
+      />
+      <img
+        alt={iconAlt}
+        className={cn("hidden", iconSize, "shrink-0 dark:block")}
+        decoding="async"
+        height={28}
+        src={iconDarkSrc}
+        width={28}
+      />
       {withWordmark ? (
-        <span className="font-heading text-base font-semibold tracking-tight">
+        <span className="font-heading text-[length:var(--tone-text-base)] font-semibold tracking-[var(--tone-tracking-heading)] text-tone-ink">
           FlareMo
         </span>
       ) : null}

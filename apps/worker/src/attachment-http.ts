@@ -1,6 +1,11 @@
+import { thumbnailKeyFor } from "@flaremo/contracts/constants";
 import type { AttachmentRow } from "@flaremo/db";
+import { etagMatches } from "./http";
 
 export const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
+// The client renders a 640px WebP preview (tens of KB); 1 MiB is a generous
+// ceiling that still bounds what a crafted request can add to storage.
+export const MAX_THUMBNAIL_BYTES = 1 * 1024 * 1024;
 export const MAX_INLINE_EXPORT_BYTES = 32 * 1024 * 1024;
 
 const INLINE_CONTENT_TYPES = new Set([
@@ -23,10 +28,83 @@ export async function attachmentObjectResponse(input: {
   bucket: R2Bucket;
   cacheControl: string;
   inlineRequested: boolean;
+  /** Serve the derived card preview when one exists. */
+  thumbnailRequested?: boolean;
   request: Request;
 }) {
   const range = input.request.headers.get("range");
   const r2Range = range ? parseRangeHeader(range) : undefined;
+
+  // A thumbnail request serves the derived preview object when one exists and
+  // silently falls back to the original otherwise, so a client that always
+  // asks for `?thumbnail=true` keeps working for every attachment uploaded
+  // before previews existed. When the D1 metadata explicitly records no
+  // thumbnail (`thumbnailSize === 0` and `payload.thumbnail !== true`), skip
+  // the guaranteed-miss R2 GET. Ranges are not negotiable against the preview:
+  // it is a small complete image, and video/audio scrub paths never take this
+  // branch.
+  const definitelyNoThumbnail =
+    input.attachment.thumbnailSize === 0 &&
+    input.attachment.payload?.thumbnail !== true;
+  const wantsThumbnail =
+    input.thumbnailRequested === true && !definitelyNoThumbnail;
+  if (wantsThumbnail && !r2Range) {
+    const preview = await input.bucket.get(
+      thumbnailKeyFor(input.attachment.r2Key),
+    );
+    if (preview) {
+      const headers = new Headers({
+        "content-type": preview.httpMetadata?.contentType ?? "image/webp",
+        etag: preview.httpEtag,
+        "cache-control": input.cacheControl,
+        // Immutable-by-derivation: the preview is written once with the
+        // original and never rewritten.
+        "content-disposition": contentDisposition(
+          input.attachment.filename,
+          "inline",
+        ),
+      });
+      if (
+        etagMatches(
+          input.request.headers.get("if-none-match"),
+          preview.httpEtag,
+        )
+      ) {
+        cancelStreamBody(preview.body);
+        return new Response(null, { status: 304, headers });
+      }
+      headers.set("content-length", String(preview.size));
+      return new Response(preview.body, { headers });
+    }
+  }
+
+  const ifNoneMatch = input.request.headers.get("if-none-match");
+  if (!wantsThumbnail && !r2Range && ifNoneMatch && input.attachment.etag) {
+    const knownEtag = /^(?:W\/)?"/.test(input.attachment.etag)
+      ? input.attachment.etag
+      : `"${input.attachment.etag}"`;
+    if (etagMatches(ifNoneMatch, knownEtag)) {
+      const headers = new Headers();
+      headers.set(
+        "content-type",
+        input.attachment.contentType ?? "application/octet-stream",
+      );
+      headers.set("etag", knownEtag);
+      headers.set("accept-ranges", "bytes");
+      headers.set("cache-control", input.cacheControl);
+      headers.set(
+        "content-disposition",
+        contentDisposition(
+          input.attachment.filename,
+          input.inlineRequested && isInlineSafe(input.attachment.contentType)
+            ? "inline"
+            : "attachment",
+        ),
+      );
+      return new Response(null, { status: 304, headers });
+    }
+  }
+
   const object = await input.bucket.get(
     input.attachment.r2Key,
     r2Range ? { range: r2Range } : undefined,
@@ -51,7 +129,8 @@ export async function attachmentObjectResponse(input: {
     ),
   );
 
-  if (input.request.headers.get("if-none-match") === object.httpEtag) {
+  if (etagMatches(ifNoneMatch, object.httpEtag)) {
+    cancelStreamBody(object.body);
     return new Response(null, { status: 304, headers });
   }
 
@@ -73,6 +152,12 @@ export async function attachmentObjectResponse(input: {
 
   headers.set("content-length", String(object.size));
   return new Response(object.body, { headers });
+}
+
+function cancelStreamBody(body: unknown): void {
+  if (body && typeof (body as ReadableStream).cancel === "function") {
+    void (body as ReadableStream).cancel().catch(() => undefined);
+  }
 }
 
 function parseRangeHeader(value: string): R2Range | undefined {
@@ -124,7 +209,7 @@ function contentDisposition(
   filename: string,
   disposition: "attachment" | "inline",
 ) {
-  const safeFilename = [...filename.replaceAll(/["\\]/g, "_")]
+  const safeFilename = Array.from(filename.replaceAll(/["\\]/g, "_"))
     .map((character) => {
       const code = character.charCodeAt(0);
       return code < 32 || code === 127 ? "_" : character;

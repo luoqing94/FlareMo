@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useI18n } from "@/i18n";
 
 /**
  * Sandbox host for `kind: "sandbox"` plugin cards. The plugin's self-contained
@@ -195,6 +196,7 @@ export const ShareCardSandboxHost = forwardRef<ShareCardSandboxHandle, Props>(
     { html, width, height, payload, onReadyChange, onError },
     ref: Ref<ShareCardSandboxHandle>,
   ) {
+    const { t } = useI18n();
     const iframeRef = useRef<HTMLIFrameElement>(null);
     const readyRef = useRef(false);
     const exportResolver = useRef<
@@ -340,15 +342,16 @@ export const ShareCardSandboxHost = forwardRef<ShareCardSandboxHandle, Props>(
 
     return (
       <iframe
-        className="block border-0"
+        className="block max-w-full rounded-[var(--tone-radius-md)] border-0 bg-tone-surface"
         ref={iframeRef}
         sandbox="allow-scripts"
         srcDoc={srcdoc}
         style={{
           width,
+          maxWidth: "100%",
           height: contentHeight ? Math.max(height, contentHeight) : height,
         }}
-        title="Share card plugin"
+        title={t("share.sandboxFrameTitle")}
       />
     );
   },

@@ -34,7 +34,7 @@ function isAudio(attachment: Attachment) {
   return Boolean(attachment.content_type?.startsWith("audio/"));
 }
 
-function MemoAudioTracks(attachments: Attachment[]) {
+function memoAudioTracks(attachments: Attachment[]) {
   return attachments.filter(isAudio).map((attachment) => ({
     id: attachment.name,
     filename: attachment.filename,
@@ -79,20 +79,30 @@ function useParagraphHighlight(
     // the DOM on every playback tick was O(n log n) per tick for long
     // transcripts. Cue elements are static for the container's lifetime.
     let cachedCues: { element: HTMLElement; at: number }[] | null = null;
+    let mutationObserver: MutationObserver | null = null;
+    let latestSeconds = initialTimeRef.current;
     const cues = () => {
       if (!cachedCues) {
-        cachedCues = Array.from(
+        const found = Array.from(
           container.querySelectorAll<HTMLElement>("[data-flaremo-t]"),
         )
           .map((element) => ({
             element,
             at: Number(element.dataset.flaremoT) || 0,
           }))
-          .sort((a, b) => a.at - b.at);
+          .toSorted((a, b) => a.at - b.at);
+        if (found.length > 0) {
+          cachedCues = found;
+          mutationObserver?.disconnect();
+          mutationObserver = null;
+        } else {
+          return found;
+        }
       }
       return cachedCues;
     };
     const apply = (seconds: number) => {
+      latestSeconds = seconds;
       let active: HTMLElement | null = null;
       for (const cue of cues()) {
         if (cue.at <= seconds) active = cue.element;
@@ -116,7 +126,17 @@ function useParagraphHighlight(
     };
 
     apply(initialTimeRef.current);
-    return subscribeTime(apply);
+    if (!cachedCues) {
+      mutationObserver = new MutationObserver(() => {
+        apply(latestSeconds);
+      });
+      mutationObserver.observe(container, { childList: true, subtree: true });
+    }
+    const unsubscribe = subscribeTime(apply);
+    return () => {
+      unsubscribe();
+      mutationObserver?.disconnect();
+    };
   }, [containerRef, enabled, follow, subscribeTime]);
 }
 
@@ -150,12 +170,17 @@ function ArticleReadingView({
   const galleryAttachments = filterUnreferencedAttachments(nonAudio, content);
 
   return (
-    <div className={cn("flex flex-col gap-4", className)}>
+    <div
+      className={cn(
+        "flex flex-col gap-[var(--tone-space-4)] text-tone-ink",
+        className,
+      )}
+    >
       {hasAudio && <ReadingAudioBar />}
       {/* Stacked on narrow screens (outline collapsed above the body), two
           columns from lg up. The width classes are lg-scoped so the mobile
           outline takes the full row instead of squeezing the transcript. */}
-      <div className="flex flex-col gap-4 lg:flex-row lg:gap-6">
+      <div className="flex flex-col gap-[var(--tone-space-4)] lg:flex-row lg:gap-[var(--tone-space-6)]">
         {/* The outline is article-layout equipment, not audio equipment:
             any piece with ≥2 headings gets a TOC (MemoOutline hides itself
             below that threshold). */}
@@ -207,7 +232,12 @@ function PlainReadingView({
     content,
   );
   return (
-    <div className={cn("flex flex-col gap-4", className)}>
+    <div
+      className={cn(
+        "flex flex-col gap-[var(--tone-space-4)] text-tone-ink",
+        className,
+      )}
+    >
       <LazyMemoContent
         className={contentClassName}
         content={content}
@@ -237,7 +267,7 @@ export function MemoReadingView({
 }: ReadingViewProps) {
   // Stable identity across renders: the provider keys restore/save effects on
   // the active track object.
-  const tracks = useMemo(() => MemoAudioTracks(attachments), [attachments]);
+  const tracks = useMemo(() => memoAudioTracks(attachments), [attachments]);
   const resolveImageDimensions = useMemo(
     () => createImageDimensionResolver(attachments),
     [attachments],

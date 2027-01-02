@@ -1,8 +1,7 @@
 import { Link, useLocation } from "@tanstack/react-router";
-import { ChevronRight, FileText } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import { useMemo } from "react";
 import { Reveal } from "@/components/motion";
-import { Badge } from "@/components/ui/badge";
 import { docPath, getDocNavGroups } from "@/content/docs-nav";
 import { listDocs } from "@/lib/docs-source.generated";
 import { getLocaleFromPath, type SupportedLocale } from "@/lib/seo";
@@ -18,6 +17,17 @@ const HEADINGS: Record<SupportedLocale, string> = {
   ar: "نظرة عامة على المستندات",
 };
 
+const SUBTITLES: Record<SupportedLocale, string> = {
+  en: "Architecture guides, deployment runbooks, and API reference.",
+  zh: "架构设计、部署手册、开放 API 与兼容性参考。",
+  ja: "アーキテクチャ設計、デプロイ手順、API リファレンス。",
+  fr: "Guides d'architecture, déploiement et référence API.",
+  es: "Guías de arquitectura, despliegue y referencia de API.",
+  ko: "아키텍처 설계, 배포 가이드 및 API 레퍼런스.",
+  ru: "Руководства по архитектуре, развёртыванию и API.",
+  ar: "أدلة البنية الهندسية والنشر ومرجع API.",
+};
+
 export function DocsIndexPage() {
   const { pathname } = useLocation();
   const locale = getLocaleFromPath(pathname);
@@ -26,17 +36,14 @@ export function DocsIndexPage() {
   const groups = useMemo(() => getDocNavGroups(locale), [locale]);
 
   return (
-    <div className="container-x py-12 md:py-16 space-y-10">
+    <div className="container-x space-y-10 py-12 md:py-16">
       <Reveal>
         <header className="space-y-3">
-          <Badge variant="flame">FlareMo Knowledge Base</Badge>
-          <h1 className="text-3xl font-extrabold tracking-tight text-ink sm:text-4xl md:text-5xl">
+          <h1 className="text-[length:var(--tone-text-3xl)] font-semibold tracking-[var(--tone-tracking-display)] text-tone-ink sm:text-[length:var(--tone-text-display-sm)]">
             {HEADINGS[locale] || HEADINGS.en}
           </h1>
-          <p className="text-sm text-mist max-w-xl">
-            {locale === "zh"
-              ? "完整的架构指南、部署手册、生态客户端与 Memos 兼容性参考文档。"
-              : "Comprehensive architecture guides, deployment runbooks, and Memos compatibility matrix."}
+          <p className="max-w-xl text-[length:var(--tone-text-base)] leading-[var(--tone-leading-normal)] text-tone-ink-secondary">
+            {SUBTITLES[locale] || SUBTITLES.en}
           </p>
         </header>
       </Reveal>
@@ -46,26 +53,21 @@ export function DocsIndexPage() {
           const docsInGroup = docs.filter((d) => d.group === group.id);
           if (docsInGroup.length === 0) return null;
           return (
-            <section key={group.id} className="space-y-4">
-              <h2 className="text-xs font-bold uppercase tracking-wider text-mist">
+            <section key={group.id} className="space-y-3">
+              <h2 className="text-[length:var(--tone-text-sm)] font-semibold text-tone-ink-muted">
                 {group.label}
               </h2>
-              <div className="panel-card overflow-hidden border border-line/60 divide-y divide-line/60">
+              <div className="tone-card overflow-hidden divide-y divide-tone-border">
                 {docsInGroup.map((doc) => (
                   <Link
-                    className="group flex items-center justify-between gap-4 px-5 py-4 transition-colors hover:bg-wash"
+                    className="tone-focus group flex min-h-11 items-center justify-between gap-4 px-5 py-3.5 transition-colors duration-[var(--tone-dur-micro)] hover:bg-tone-hover"
                     key={doc.slug}
                     to={docPath(doc.slug, locale)}
                   >
-                    <div className="flex items-center gap-3">
-                      <div className="icon-dock flex size-8 items-center justify-center text-signal shrink-0">
-                        <FileText className="size-4" />
-                      </div>
-                      <div className="text-sm font-semibold tracking-tight text-ink group-hover:text-signal transition-colors">
-                        {doc.title}
-                      </div>
-                    </div>
-                    <ChevronRight className="size-4 text-fog transition-transform group-hover:translate-x-1 group-hover:text-signal rtl:-rotate-180 rtl:group-hover:-translate-x-1" />
+                    <span className="text-[length:var(--tone-text-caption)] font-medium tracking-[var(--tone-tracking-heading)] text-tone-ink">
+                      {doc.title}
+                    </span>
+                    <ChevronRight className="tone-rtl-flip size-4 shrink-0 text-tone-ink-faint transition-[transform,color] duration-[var(--tone-dur-micro)] group-hover:translate-x-0.5 group-hover:text-tone-ink rtl:-rotate-180 rtl:group-hover:-translate-x-0.5" />
                   </Link>
                 ))}
               </div>

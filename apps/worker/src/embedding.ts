@@ -48,14 +48,9 @@ export function createEmbeddingProvider(
   return new WorkersAiEmbeddingProvider(env, config.model, config.dimensions);
 }
 
-export function createVectorIndex(
-  env: FlareMoEnv,
-  kind: "memo" | "memory",
-): VectorIndex | null {
-  const binding =
-    kind === "memo" ? env.VECTORIZE_MEMOS : env.VECTORIZE_MEMORIES;
-  if (!binding) return null;
-  return new CloudflareVectorIndex(binding);
+export function createVectorIndex(env: FlareMoEnv): VectorIndex | null {
+  if (!env.VECTORIZE_MEMOS) return null;
+  return new CloudflareVectorIndex(env.VECTORIZE_MEMOS);
 }
 
 /**
@@ -130,9 +125,9 @@ class HttpEmbeddingProvider implements EmbeddingProvider {
     if (!response.ok) {
       throw new Error(`Embedding provider returned HTTP ${response.status}`);
     }
-    const body = (await response.json()) as {
+    const body = await response.json<{
       data?: Array<{ embedding: number[] }>;
-    };
+    }>();
     const vectors = body.data?.map((entry) => entry.embedding);
     if (!vectors || vectors.length !== texts.length) {
       throw new Error(
@@ -183,7 +178,7 @@ class CloudflareVectorIndex implements VectorIndex {
         found.push({
           id: vector.id,
           values: Array.from(vector.values ?? []),
-          metadata: (vector.metadata ?? {}) as Record<string, unknown>,
+          metadata: vector.metadata ?? {},
           ...(vector.namespace ? { namespace: vector.namespace } : {}),
         });
       }

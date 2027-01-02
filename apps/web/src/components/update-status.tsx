@@ -5,7 +5,6 @@ import {
   ExternalLinkIcon,
 } from "lucide-react";
 import { getAppInfo, getLatestRelease } from "@/api";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -16,6 +15,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { useI18n } from "@/i18n";
+import { queryKeys } from "@/lib/query-keys";
 import { cn } from "@/lib/utils";
 import { compareVersions } from "@/lib/version";
 
@@ -23,7 +23,7 @@ import { compareVersions } from "@/lib/version";
 // text + update dot) and the update dialog.
 export function useUpdateStatus() {
   const appInfoQuery = useQuery({
-    queryKey: ["app-info"],
+    queryKey: queryKeys.appInfo,
     queryFn: getAppInfo,
     retry: false,
     staleTime: 30 * 60 * 1_000,
@@ -33,7 +33,9 @@ export function useUpdateStatus() {
   // configured repository behave exactly as before. Gated on app-info so the
   // key doesn't flip mid-flight and hit GitHub twice on every cold boot.
   const releaseQuery = useQuery({
-    queryKey: ["latest-release", appInfoQuery.data?.update_repository ?? null],
+    queryKey: queryKeys.latestRelease(
+      appInfoQuery.data?.update_repository ?? null,
+    ),
     queryFn: () => getLatestRelease(appInfoQuery.data?.update_repository),
     enabled: appInfoQuery.isSuccess,
     retry: false,
@@ -53,6 +55,11 @@ export function useUpdateStatus() {
     updateAvailable,
     updateUrl,
     pending: releaseQuery.isPending,
+    isFetching: releaseQuery.isFetching || appInfoQuery.isFetching,
+    refetch: () => {
+      void appInfoQuery.refetch();
+      void releaseQuery.refetch();
+    },
   };
 }
 
@@ -67,8 +74,15 @@ export function UpdateStatusDialog({
   onOpenChange: (open: boolean) => void;
 }) {
   const { locale, t } = useI18n();
-  const { appInfo, release, updateAvailable, updateUrl, pending } =
-    useUpdateStatus();
+  const {
+    appInfo,
+    release,
+    updateAvailable,
+    updateUrl,
+    pending,
+    isFetching,
+    refetch,
+  } = useUpdateStatus();
   const published = release?.published_at
     ? new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(
         new Date(release.published_at),
@@ -98,15 +112,15 @@ export function UpdateStatusDialog({
     <Dialog onOpenChange={onOpenChange} open={open}>
       <DialogContent>
         <DialogHeader>
-          <div className="flex items-start gap-3 pr-7">
+          <div className="flex items-start gap-2.5 pe-7">
             {appInfo && release && (
               <span
                 aria-hidden="true"
                 className={cn(
-                  "mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-full",
+                  "mt-0.5 flex size-4 shrink-0 items-center justify-center",
                   updateAvailable
-                    ? "bg-primary/10 text-primary"
-                    : "bg-success/10 text-success",
+                    ? "text-tone-accent-ink"
+                    : "text-[var(--tone-success-ink)]",
                 )}
               >
                 {updateAvailable ? (
@@ -116,15 +130,12 @@ export function UpdateStatusDialog({
                 )}
               </span>
             )}
-            <div className="flex flex-col gap-2">
-              <div className="flex items-center gap-2">
-                <DialogTitle>
-                  {updateAvailable && release
-                    ? t("update.availableTitle", { version: release.version })
-                    : t("update.title")}
-                </DialogTitle>
-                {updateAvailable && <Badge>{t("update.badge")}</Badge>}
-              </div>
+            <div className="flex flex-col gap-1.5">
+              <DialogTitle>
+                {updateAvailable && release
+                  ? t("update.availableTitle", { version: release.version })
+                  : t("update.title")}
+              </DialogTitle>
               <DialogDescription>
                 {(updateAvailable ? rangeLine : versionLine) ??
                   (pending ? t("update.loading") : t("update.checkFailed"))}
@@ -134,7 +145,7 @@ export function UpdateStatusDialog({
         </DialogHeader>
 
         {updateAvailable && !appInfo?.update_workflow_url && (
-          <p className="text-xs text-muted-foreground">
+          <p className="text-[13px] text-tone-ink-muted">
             {t("update.repositoryNotConfigured")}
           </p>
         )}
@@ -150,19 +161,19 @@ export function UpdateStatusDialog({
             </Button>
           ) : null}
           {updateAvailable ? (
-            <Button
-              render={
-                <a
-                  href={updateUrl ?? appInfo?.update_guide_url}
-                  rel="noreferrer"
-                  target="_blank"
-                />
-              }
-              disabled={!updateUrl}
-            >
-              {t("update.guide")}
-              <ExternalLinkIcon />
-            </Button>
+            updateUrl ? (
+              <Button
+                render={<a href={updateUrl} rel="noreferrer" target="_blank" />}
+              >
+                {t("update.guide")}
+                <ExternalLinkIcon />
+              </Button>
+            ) : (
+              <Button disabled type="button">
+                {t("update.guide")}
+                <ExternalLinkIcon />
+              </Button>
+            )
           ) : release ? (
             <Button
               render={<a href={release.url} rel="noreferrer" target="_blank" />}
@@ -170,6 +181,15 @@ export function UpdateStatusDialog({
             >
               {t("update.releaseNotes")}
               <ExternalLinkIcon />
+            </Button>
+          ) : !pending ? (
+            <Button
+              loading={isFetching}
+              type="button"
+              variant="outline"
+              onClick={refetch}
+            >
+              {t("common.retry")}
             </Button>
           ) : null}
         </DialogFooter>
